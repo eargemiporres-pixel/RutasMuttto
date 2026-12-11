@@ -595,6 +595,37 @@
     const filas = Object.entries(z).sort((a, b) => b[1] - a[1]);
     return filas.length ? `<div class="tabla-scroll" style="max-height:320px;overflow:auto"><table class="tabla"><tbody>${filas.map(([k, n]) => `<tr><td>${esc(k)}</td><td style="text-align:right">${n}</td></tr>`).join('')}</tbody></table></div>` : '<p class="gris">No quedan salones sin asignar.</p>';
   }
+  function leerCSV(t) {
+    t = t.replace(/^\uFEFF/, ''); const d = [',', ';', '\t'].map(c => [c, (t.split('\n')[0].split(c).length)]).sort((a, b) => b[1] - a[1])[0][0];
+    const filas = []; let f = [], c = '', q = false;
+    for (let i = 0; i < t.length; i++) { const x = t[i];
+      if (q) { if (x === '"' && t[i + 1] === '"') { c += '"'; i++; } else if (x === '"') q = false; else c += x; }
+      else if (x === '"') q = true; else if (x === d) { f.push(c); c = ''; } else if (x === '\n') { f.push(c.replace(/\r$/, '')); filas.push(f); f = []; c = ''; } else c += x; }
+    if (c || f.length) { f.push(c); filas.push(f); }
+    return filas.filter(r => r.some(x => x.trim()));
+  }
+  async function masSalones(file) {
+    const norm = x => (x || '').toString().normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+    const filas = leerCSV(await file.text()); if (filas.length < 2) return aviso('El fichero está vacío', true);
+    const cab = filas[0].map(norm), col = (...ns) => cab.findIndex(h => ns.some(n => h === n || h.startsWith(n)));
+    const I = { nombre: col('nombre', 'salon', 'negocio'), dir: col('direccion'), mun: col('municipio', 'poblacion', 'localidad', 'ciudad'), prov: col('provincia'), com: col('comarca'), cp: col('cp', 'codigo postal'), tel: col('telefono', 'tel', 'movil'), email: col('email', 'correo'), ig: col('instagram usuario', 'instagram'), web: col('web', 'pagina'), barrio: col('barrio', 'zona') };
+    if (I.nombre < 0) return aviso('No encuentro la columna «Nombre»', true);
+    const t9 = x => (x || '').replace(/\D/g, '').slice(-9);
+    const tel = new Set(db.salones.map(x => t9(x.telefono)).filter(x => x.length === 9)), nom = new Set(db.salones.map(x => norm(x.nombre) + '|' + norm(x.municipio)));
+    const nuevos = []; let repetidos = 0;
+    for (const r of filas.slice(1)) {
+      const g = k => (I[k] >= 0 ? (r[I[k]] || '').trim() : '') || null, nombre = g('nombre'); if (!nombre) continue;
+      let mun = g('mun'), dir = g('dir'); if (!mun && dir) mun = dir.split(',').slice(-1)[0].trim();
+      const te = g('tel'), clave = norm(nombre) + '|' + norm(mun);
+      if ((te && tel.has(t9(te))) || nom.has(clave)) { repetidos++; continue; }
+      if (te) tel.add(t9(te)); nom.add(clave);
+      const cp = g('cp') || (dir || '').match(/\b\d{5}\b/)?.[0] || null, zona = [g('com') || g('prov') || 'Sin zona', g('barrio') || (cp ? 'CP ' + cp : mun || 'sin distrito')].join(' · ');
+      nuevos.push({ id: 'h-' + id(), owner: null, nombre, municipio: mun, barrio: g('barrio'), comarca: g('com'), provincia: g('prov'), cp, direccion: dir, telefono: te, email: g('email'), instagram: g('ig'), web: g('web'), tipo: null, servicios: null, maps: null, prio: null, trabajadores: null, ticket: null, pct_no_rent: null, coste_min: null, valoracion: null, resenas: null, lat: null, lng: null, etiqueta: 'prospecto', estado: 'pendiente', ficha: { aviso: 'Añadido desde una hoja: sin ficha completa todavía.', zona }, cliente: {}, notas: null, geo_ok: false });
+    }
+    if (nuevos.length) { db.salones.push(...nuevos); nuevos.forEach(x => db.byId.set(x.id, x)); await guardar({ salones: nuevos }); }
+    $('#masinfo').textContent = `${nuevos.length} salones nuevos añadidos · ${repetidos} ya existían y se han saltado.`;
+    aviso(`${nuevos.length} salones añadidos`);
+  }
   function vAjustes() {
     const sin = db.salones.filter(s => !s.owner).length;
     const campo = (k, t, tipo = 'number') => `<label>${t}<input name="${k}" type="${tipo}" step="any" value="${esc(cfg[k])}" required></label>`;
@@ -603,11 +634,14 @@
         <div class="dos">${campo('dias_semana', 'Días de ruta por semana')}${campo('radio_km', 'Radio para salones sin asignar (km)')}</div>
         <div class="dos">${campo('dieta', 'Dieta por comida (€)')}${campo('eur_km', 'Coste por km (€)')}</div><div class="dos">${campo('eur_min', 'Precio mínimo por minuto de servicio (€)')}<span></span></div><button class="btn pri">Guardar</button></form></section>
       <section><h3>Orden de los bloques en el ciclo</h3>${comerciales().map(c => `<p><b>${nombreC(c)}</b></p>${bloquesDe(c).map(b => `<div class="fila"><div>Semana ${b.orden} · ${esc(b.nombre)}</div>${b.orden > 1 ? `<button class="btn mini" data-a="adelantar" data-id="${esc(b.id)}">↑</button>` : ''}</div>`).join('')}`).join('')}</section>
+      <section><h3>Añadir más salones desde una hoja</h3><p class="gris">Para sumar salones a los que ya hay (por ejemplo los de un Google Sheet: Archivo → Descargar → CSV). No borra ni cambia nada: los que ya existen se saltan y los nuevos entran sin comercial, agrupados por zona. Columnas que entiende: Nombre, Dirección, Municipio, Provincia, Comarca, CP, Teléfono, Email, Instagram, Web.</p>
+        <label class="btn">Elegir CSV<input type="file" accept=".csv,.tsv,.txt" id="fmas" hidden></label><p class="gris" id="masinfo"></p></section>
       <section><h3>Salones sin comercial (${sin})</h3><p class="gris">Son los salones por asignar (Castellón, Alicante, Ribera…) y los clientes que solo ve dirección. Un salón por asignar entra solo en una ruta si queda a menos de ${cfg.radio_km || 10} km de sus salones.</p><button class="btn" data-a="sinasignar">Ver y asignar</button></section>
       <section><h3>Kilómetros y ubicación</h3><p class="gris">Localiza los salones con OpenStreetMap y calcula los km por carretera de cada ruta (unos 1,1 s por salón; se puede dejar a medias y seguir). Los salones sin asignar se localizan para aplicar la regla de los ${cfg.radio_km || 10} km.</p>
         <div class="acciones"><button class="btn" data-a="kmrutas">Calcular km de todas las rutas</button><button class="btn" data-a="localizarlibres">Localizar salones sin asignar</button></div><p class="gris" id="kminfo"></p></section>
       <section class="caja"><h3>Salones sin asignar por zona</h3>${zonasLibres()}</section>
       <section><h3>Copia de seguridad</h3><button class="btn" data-a="exportar">Descargar todo (JSON)</button></section>`;
+    $('#fmas').onchange = e => { const f = e.target.files[0]; e.target.value = ''; f && masSalones(f).catch(x => aviso('No se ha podido leer: ' + x.message, true)); };
     $('#fcfg').onsubmit = async ev => {
       ev.preventDefault();
       for (const [k, v] of new FormData(ev.target)) cfg[k] = k === 'inicio_ciclo' ? v : +v;
