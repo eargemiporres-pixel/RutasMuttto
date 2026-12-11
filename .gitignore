@@ -1,0 +1,7 @@
+node_modules/
+package*.json
+datos*.json
+*copia*.json
+*.xlsx
+*.csv
+*.pdf

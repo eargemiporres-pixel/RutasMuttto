@@ -1,0 +1,581 @@
+(function () {
+  'use strict';
+  const { L, Store, Seed } = window;
+  const $ = (s, el = document) => el.querySelector(s);
+  const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const eur = v => (+v || 0).toLocaleString('es-ES', { style: 'currency', currency: 'EUR', maximumFractionDigits: 0 });
+  const nf = (v, d = 0) => (+v || 0).toLocaleString('es-ES', { maximumFractionDigits: d });
+  const hoy = () => { const d = new Date(); return new Date(d - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10); };
+  const id = () => (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2));
+  const fechaES = f => f ? f.split('-').reverse().join('/') : '';
+
+  let yo, db, cfg;
+  const ui = { vista: null, comercial: null, semana: null, dia: null, col: 'porvisitar', q: '', fEtq: '', fEst: '', fProd: '', pag: 1, periodo: 'ciclo', cq: '', cprod: '' };
+  const admin = () => yo.rol === 'admin';
+
+  /* ---------- datos ---------- */
+  async function cargar() {
+    const raw = await Store.cargar();
+    if (!Store.nube && !admin()) {           // en modo prueba imitamos lo que haría la base de datos
+      for (const t of ['bloques', 'salones', 'rutas', 'ruta_salones', 'visitas', 'ofertas', 'jornadas']) raw[t] = raw[t].filter(x => x.owner === yo.comercial);
+      const ids = new Set(raw.salones.map(s => s.id));
+      raw.compras = raw.compras.filter(c => ids.has(c.salon_id));
+    }
+    db = raw;
+    db.byId = new Map(db.salones.map(s => [s.id, s]));
+    db.ruta_salones = db.ruta_salones.filter(e => db.byId.has(e.salon_id));   // p. ej. un salón reasignado a otro comercial
+    cfg = (db.config[0] || {}).data || { inicio_ciclo: '2026-12-14', semanas_ciclo: 4, nuevos_dia: 6, extras_dia: 4, dieta: 15, eur_km: 0.26, catalogo: [] };
+    indexar();
+  }
+  let idxCompras;
+  function indexar() {
+    idxCompras = new Map();
+    for (const c of db.compras) (idxCompras.get(c.salon_id) || idxCompras.set(c.salon_id, []).get(c.salon_id)).push(c);
+  }
+  async function guardar(cambios) {
+    try {
+      for (const t of ['salones', 'rutas', 'ruta_salones', 'visitas', 'ofertas', 'jornadas', 'bloques', 'config']) {
+        const filas = cambios[t];
+        if (filas && filas.length) await Store.guardar(t, [...new Set(filas)]);
+      }
+    } catch (e) {
+      aviso('No se ha podido guardar: ' + e.message, true);
+      await cargar(); pintar();
+      throw e;
+    }
+  }
+  const meter = (tabla, fila) => { const i = db[tabla].findIndex(x => x.id === fila.id); if (i < 0) db[tabla].push(fila); else db[tabla][i] = fila; if (tabla === 'salones') db.byId.set(fila.id, fila); };
+
+  function aviso(txt, mal) {
+    const t = $('#toast'); t.textContent = txt; t.className = 'ver' + (mal ? ' mal' : '');
+    clearTimeout(aviso.t); aviso.t = setTimeout(() => t.className = '', 4500);
+  }
+  function modal(html, alSalir) {
+    const d = $('#modal');
+    d.innerHTML = `<button class="cerrar" data-a="cerrar" aria-label="Cerrar">✕</button>${html}`;
+    if (!d.open) d.showModal();
+    d.scrollTop = 0; d.onclose = alSalir || null;
+  }
+  const cerrar = () => { const d = $('#modal'); if (d.open) d.close(); };
+
+  /* ---------- arranque ---------- */
+  async function arrancar() {
+    try {
+      yo = await Store.sesion();
+      if (!Store.nube) {
+        const hay = (await Store.cargar()).salones.length;
+        if (!hay) {
+          if (window.__SEED__) await importarSeed(window.__SEED__);
+          else return pantallaImportar();
+        }
+      }
+      if (!yo) return pantallaEntrar();
+      if (yo.rol === 'sin_alta' || (yo.rol === 'comercial' && !yo.comercial)) return pantallaSinAlta();
+      await cargar();
+      if (Store.nube && !db.salones.length && admin()) return pantallaImportar();
+      ui.vista = admin() ? 'panel' : 'ruta';
+      ui.comercial = admin() ? 'emilio' : yo.comercial;
+      const c = L.ciclo(hoy(), cfg);
+      ui.semana = c.semana; ui.dia = Math.min(c.diaSemana, 6);
+      pintar();
+    } catch (e) { $('#app').innerHTML = `<div class="centro"><h1>No se ha podido abrir</h1><p>${esc(e.message)}</p></div>`; console.error(e); }
+  }
+
+  async function importarSeed(seed, progreso) {
+    if (!seed || !seed.salones || !seed.rutas) throw new Error('Ese fichero no es el de datos de muttto.');
+    await Store.importar(Seed.tablas(seed, seed.config, L), progreso);
+  }
+  function pantallaImportar() {
+    $('#app').innerHTML = `<div class="centro"><h1>muttto · rutas</h1>
+      <p>Carga el fichero de datos <b>datos-muttto.json</b> (salones, rutas y compras). Solo hace falta una vez.</p>
+      <label class="btn pri">Elegir fichero<input type="file" accept=".json" id="fseed" hidden></label><p id="prog" class="gris"></p></div>`;
+    $('#fseed').onchange = async e => {
+      try {
+        $('#prog').textContent = 'Cargando…';
+        await importarSeed(JSON.parse(await e.target.files[0].text()), t => $('#prog').textContent = 'Cargando ' + t);
+        arrancar();
+      } catch (err) { $('#prog').textContent = err.message; }
+    };
+  }
+  function pantallaEntrar() {
+    if (!Store.nube) {
+      $('#app').innerHTML = `<div class="centro"><h1>muttto · rutas</h1><p class="nota">Modo prueba: los datos se quedan en este dispositivo y cualquiera puede elegir perfil. Para el equipo, conecta la base de datos (ver README).</p>
+        <button class="btn pri" data-a="soy" data-rol="comercial" data-c="emilio">Soy Emilio</button>
+        <button class="btn pri" data-a="soy" data-rol="comercial" data-c="jose">Soy Jose</button>
+        <button class="btn" data-a="soy" data-rol="admin">Dirección</button></div>`;
+    } else {
+      $('#app').innerHTML = `<form class="centro" id="login"><h1>muttto · rutas</h1>
+        <label>Correo<input name="email" type="email" autocomplete="username" required></label>
+        <label>Contraseña<input name="password" type="password" autocomplete="current-password" required></label>
+        <button class="btn pri">Entrar</button><p id="err" class="mal"></p></form>`;
+      $('#login').onsubmit = async e => {
+        e.preventDefault(); const f = new FormData(e.target);
+        try { await Store.entrar(f.get('email'), f.get('password')); arrancar(); }
+        catch { $('#err').textContent = 'Correo o contraseña incorrectos.'; }
+      };
+    }
+  }
+  function pantallaSinAlta() {
+    $('#app').innerHTML = `<div class="centro"><h1>Falta dar de alta tu usuario</h1><p>${esc(yo.nombre)} todavía no tiene comercial asignado. Pídeselo a dirección.</p><button class="btn" data-a="salir">Salir</button></div>`;
+  }
+
+  /* ---------- marco ---------- */
+  function pintar() {
+    const menu = admin()
+      ? [['panel', 'Panel'], ['ruta', 'Rutas'], ['salones', 'Salones'], ['clientes', 'Clientes'], ['ajustes', 'Ajustes']]
+      : [['ruta', 'Mi ruta'], ['salones', 'Mis salones'], ['clientes', 'Mis clientes'], ['guion', 'Guion']];
+    $('#app').innerHTML = `<header><strong>muttto</strong><nav>${menu.map(([v, t]) => `<button data-a="vista" data-v="${v}" class="${ui.vista === v ? 'on' : ''}">${t}</button>`).join('')}</nav>
+      <button class="quien" data-a="salir" title="Salir">${esc(admin() ? 'Dirección' : nombreC(yo.comercial))} ⎋</button></header>
+      ${Store.nube ? '' : '<div class="banda">Modo prueba · los cambios solo se guardan en este dispositivo</div>'}<main id="main"></main>`;
+    ({ ruta: vRuta, salones: vSalones, clientes: vClientes, guion: vGuion, panel: vPanel, ajustes: vAjustes })[ui.vista]();
+  }
+  const nombreC = c => c ? c[0].toUpperCase() + c.slice(1) : 'Sin asignar';
+  const comerciales = () => ['emilio', 'jose', ...new Set(db.salones.map(s => s.owner).filter(o => o && o !== 'emilio' && o !== 'jose'))];
+
+  /* ---------- ruta ---------- */
+  const bloquesDe = o => db.bloques.filter(b => b.owner === o).sort((a, b) => a.orden - b.orden);
+  function rutaActual() {
+    const b = bloquesDe(ui.comercial)[ui.semana - 1];
+    return b ? db.rutas.find(r => r.bloque === b.id && r.dia === ui.dia) : null;
+  }
+  const COLS = [['porvisitar', 'Por visitar'], ['visitado', 'Visitados'], ['seguimiento', 'Seguimiento'], ['avanzado', 'Reunión / cliente'], ['fuera', 'Fuera']];
+  function entradas(r) { return db.ruta_salones.filter(e => e.ruta_id === r.id && e.tipo !== 'banquillo').sort((a, b) => a.orden - b.orden); }
+
+  function vRuta() {
+    const c = L.ciclo(hoy(), cfg), bloques = bloquesDe(ui.comercial), r = rutaActual();
+    const dias = bloques[ui.semana - 1] ? db.rutas.filter(x => x.bloque === bloques[ui.semana - 1].id).sort((a, b) => a.dia - b.dia) : [];
+    let cuerpo = '<p class="vacio">No hay ruta para esta semana.</p>';
+    if (r) {
+      const es = entradas(r).map(e => ({ e, col: L.columna(db, e, c.desde, c.hasta) })).filter(x => x.col);
+      es.forEach(x => { if (x.col === 'quitado') x.col = 'fuera'; });
+      const act = es.filter(x => x.e.activo);
+      const nuevos = act.filter(x => x.e.tipo === 'nuevo').length;
+      cuerpo = `<div class="resumen"><div><b>${esc(r.zona)}</b><span>${nuevos}/${cfg.nuevos_dia} nuevos · ${act.length - nuevos}/${cfg.extras_dia} extras y clientes · ${es.filter(x => x.col !== 'porvisitar' && x.col !== 'fuera').length} hechos</span></div>
+        <div class="acciones"><button class="btn pri" data-a="maps">Abrir en Maps</button><button class="btn" data-a="anadir">+ Añadir salón</button><button class="btn" data-a="jornada">Km y dieta</button></div></div>
+        <div class="chips">${COLS.map(([k, t]) => `<button data-a="col" data-k="${k}" class="${ui.col === k ? 'on' : ''}">${t} <b>${es.filter(x => x.col === k).length}</b></button>`).join('')}</div>
+        <div class="tablero">${COLS.map(([k, t]) => `<section class="col ${ui.col === k ? 'on' : ''}"><h3>${t} <small>${es.filter(x => x.col === k).length}</small></h3>${es.filter(x => x.col === k).map(x => tarjeta(x.e, k, c)).join('') || '<p class="vacio">—</p>'}</section>`).join('')}</div>`;
+    }
+    $('#main').innerHTML = `<div class="filtros">
+      ${admin() ? `<label>Comercial<select data-c="comercial">${comerciales().map(o => `<option value="${o}" ${o === ui.comercial ? 'selected' : ''}>${nombreC(o)}</option>`).join('')}</select></label>` : ''}
+      <label>Semana<select data-c="semana">${Array.from({ length: cfg.semanas_ciclo }, (_, i) => `<option value="${i + 1}" ${ui.semana === i + 1 ? 'selected' : ''}>${i + 1}${c.semana === i + 1 ? ' (esta)' : ''} · ${esc(bloques[i]?.nombre || 'libre')}</option>`).join('')}</select></label>
+      <span class="gris">Ciclo ${c.numero}: ${fechaES(c.inicio)} – ${fechaES(c.hasta)}</span></div>
+      ${citas()}<div class="dias">${dias.map(d => `<button data-a="dia" data-d="${d.dia}" class="${ui.dia === d.dia ? 'on' : ''}">Día ${d.dia}</button>`).join('')}</div>${cuerpo}`;
+  }
+
+  /* Salones con fecha de próximo contacto ya cumplida y sin visita posterior. */
+  function citas() {
+    const ultima = new Map();
+    for (const v of db.visitas) if (v.owner === ui.comercial) {
+      const u = ultima.get(v.salon_id);
+      if (!u || (v.fecha + v.creado) > (u.fecha + u.creado)) ultima.set(v.salon_id, v);
+    }
+    const h = hoy(), pend = [...ultima.values()].filter(v => v.proxima && v.proxima <= h && db.byId.has(v.salon_id)).sort((a, b) => a.proxima.localeCompare(b.proxima));
+    return pend.length ? `<details class="citas"><summary>Contactos pendientes (${pend.length})</summary>${pend.map(v => `<div class="fila"><div><button class="nombre" data-a="ficha" data-id="${esc(v.salon_id)}">${esc(db.byId.get(v.salon_id).nombre)}</button><div class="gris">Para el ${fechaES(v.proxima)} · ${esc(v.observaciones)}</div></div></div>`).join('')}</details>` : '';
+  }
+
+  function tarjeta(e, col, c) {
+    const s = db.byId.get(e.salon_id), v = L.visitasDe(db, s.id)[0], racha = L.rachaS(db, s.id);
+    const etq = L.esCliente(s) ? `<span class="tag cli">${s.etiqueta === 'cliente_viaje' ? 'Viaje del Estilista' : 'Cliente activo'}</span>`
+      : `<span class="tag ${e.tipo}">${e.tipo === 'nuevo' ? 'Nuevo' : 'Extra'}</span>`;
+    return `<article class="card">
+      <div class="top">${etq}<span class="tag">${esc(s.prio || '–')}</span>${e.origen === 'sustituto' ? '<span class="tag sus">Sustituto</span>' : ''}${col === 'porvisitar' && v && (v.resultado === 'S' || v.resultado === 'N') ? '<span class="tag seg">Vuelve</span>' : ''}</div>
+      <button class="nombre" data-a="ficha" data-id="${esc(s.id)}">${esc(s.nombre)}</button>
+      <div class="gris">${esc(s.direccion || s.municipio || 'Sin dirección')}</div>
+      ${v ? `<div class="ult">${fechaES(v.fecha)} · ${L.RESULTADOS[v.resultado]?.txt || ''}${v.observaciones ? ': ' + esc(v.observaciones) : ''}</div>` : ''}
+      ${v?.proxima ? `<div class="gris">Próximo contacto: ${fechaES(v.proxima)}</div>` : ''}
+      ${racha >= 3 ? `<div class="mal">${racha} ciclos en seguimiento sin avanzar: valora descartarlo.</div>` : ''}
+      <div class="acciones">
+        ${col === 'fuera' ? '' : `<button class="btn pri" data-a="visita" data-id="${esc(s.id)}">Registrar visita</button>`}
+        ${s.telefono && /\d/.test(s.telefono) ? `<a class="btn" href="tel:${esc(s.telefono.replace(/[^\d+]/g, ''))}">Llamar</a>` : ''}
+        ${e.activo ? `<button class="btn mini" data-a="subir" data-id="${esc(e.id)}" aria-label="Subir">↑</button><button class="btn mini" data-a="bajar" data-id="${esc(e.id)}" aria-label="Bajar">↓</button><button class="btn mini" data-a="quitar" data-id="${esc(e.id)}">Quitar</button>` : ''}
+      </div></article>`;
+  }
+
+  function modalVisita(sid) {
+    const s = db.byId.get(sid);
+    modal(`<h2>${esc(s.nombre)}</h2><form id="fv">
+      <fieldset class="res"><legend>¿Qué ha pasado?</legend>${Object.entries(L.RESULTADOS).map(([k, r]) => `<label><input type="radio" name="resultado" value="${k}" required><span>${r.txt}</span></label>`).join('')}</fieldset>
+      <label>Observaciones<textarea name="obs" rows="3" placeholder="Qué te ha contado, con quién has hablado, objeciones…"></textarea></label>
+      <fieldset><legend>¿Le has ofrecido algo?</legend>
+        <label>Producto o servicio<select name="producto"><option value="">Nada</option>${cfg.catalogo.map(([k, t]) => `<option value="${k}">${esc(t)}</option>`).join('')}</select></label>
+        <div class="dos"><label>Importe (€)<input name="importe" type="number" step="0.01" min="0"></label>
+        <label>Resultado<select name="estado"><option value="ofrecido">Ofrecido</option><option value="vendido">Vendido</option><option value="rechazado">No le interesa</option></select></label></div></fieldset>
+      <div class="dos"><label>Fecha de la visita<input type="date" name="fecha" value="${hoy()}" max="${hoy()}" required></label><label>Próximo contacto<input type="date" name="proxima"></label></div>
+      <button class="btn pri grande">Guardar visita</button></form>`);
+    const f = $('#fv');
+    f.producto.onchange = () => { const it = cfg.catalogo.find(x => x[0] === f.producto.value); f.importe.value = it && it[2] ? it[2] : ''; };
+    f.onsubmit = async ev => {
+      ev.preventDefault(); const d = Object.fromEntries(new FormData(f));
+      const cambios = L.registrarVisita(db, { salon: s, ruta: ui.vista === 'ruta' && rutaActual() && db.ruta_salones.some(e => e.ruta_id === rutaActual().id && e.salon_id === s.id) ? rutaActual() : null, resultado: d.resultado, observaciones: d.obs.trim(), fecha: d.fecha, proxima: d.proxima, id, cfg });
+      db.visitas.push(...cambios.visitas);
+      if (d.producto) {
+        const o = { id: id(), salon_id: s.id, owner: s.owner, producto: d.producto, estado: d.estado, importe: +d.importe || 0, fecha: d.fecha, nota: '' };
+        db.ofertas.push(o); cambios.ofertas = [o];
+      }
+      f.querySelector('button.grande').disabled = true;
+      await guardar(cambios); cerrar(); pintar();
+      aviso(cambios.nuevos.length ? `Guardado. Entra en la ruta: ${cambios.nuevos.map(x => x.nombre).join(', ')}` : 'Visita guardada');
+    };
+  }
+
+  async function quitar(eid) {
+    const e = db.ruta_salones.find(x => x.id === eid), r = db.rutas.find(x => x.id === e.ruta_id), s = db.byId.get(e.salon_id);
+    if (!confirm(`¿Quitar "${s.nombre}" de esta ruta?\n\nSi es un salón nuevo, entra otro cercano. Para descartarlo del todo usa "Registrar visita".`)) return;
+    e.activo = false;
+    const cambios = { ruta_salones: [e], nuevos: [] };
+    if (e.tipo === 'nuevo') L.rellenar(db, r, cfg, id, cambios);
+    await guardar(cambios); pintar();
+    if (cambios.nuevos.length) aviso('Entra en la ruta: ' + cambios.nuevos.map(x => x.nombre).join(', '));
+  }
+  async function mover(eid, paso) {
+    const e = db.ruta_salones.find(x => x.id === eid);
+    const lista = entradas({ id: e.ruta_id }).filter(x => x.activo);
+    const i = lista.indexOf(e), j = i + paso;
+    if (j < 0 || j >= lista.length) return;
+    [lista[i], lista[j]] = [lista[j], lista[i]];
+    lista.forEach((x, n) => x.orden = n + 1);
+    await guardar({ ruta_salones: lista }); pintar();
+  }
+
+  function modalAnadir() {
+    const r = rutaActual();
+    const cerca = L.candidatos(db, r, 8);
+    modal(`<h2>Añadir salón al Día ${r.dia}</h2>
+      <label>Buscar entre tus salones<input id="bq" placeholder="Nombre, calle o municipio"></label><div id="bres"></div>
+      <details><summary>Es un salón que no está en la lista</summary><form id="fn">
+        <label>Nombre<input name="nombre" required></label><label>Dirección<input name="direccion"></label>
+        <div class="dos"><label>Municipio<input name="municipio" required></label><label>Teléfono<input name="telefono" type="tel"></label></div>
+        <button class="btn pri">Crear y añadir</button></form></details>`);
+    const fila = s => `<div class="fila"><div><b>${esc(s.nombre)}</b><div class="gris">${esc(s.municipio || '')} · ${esc(L.ESTADOS[s.estado])}${L.esCliente(s) ? ' · cliente' : ''}</div></div><button class="btn" data-a="meter" data-id="${esc(s.id)}">Añadir</button></div>`;
+    const pintarRes = () => {
+      const q = L.norm($('#bq').value.trim());
+      const lista = q.length < 2 ? cerca : db.salones.filter(s => s.owner === r.owner && L.norm(s.nombre + ' ' + s.direccion + ' ' + s.municipio).includes(q)).slice(0, 25);
+      $('#bres').innerHTML = (q.length < 2 ? '<p class="gris">Cercanos a esta ruta:</p>' : '') + (lista.map(fila).join('') || '<p class="vacio">Sin resultados</p>');
+    };
+    $('#bq').oninput = pintarRes; pintarRes();
+    $('#fn').onsubmit = async ev => {
+      ev.preventDefault(); const d = Object.fromEntries(new FormData(ev.target));
+      const ref = entradas(r).map(e => db.byId.get(e.salon_id)).find(s => L.norm(s.municipio) === L.norm(d.municipio));
+      const s = { id: 'n-' + id(), owner: r.owner, ...d, barrio: null, comarca: ref?.comarca || null, provincia: ref?.provincia || null, cp: null, email: null, instagram: null, web: null, tipo: null, servicios: null, maps: null, prio: null, trabajadores: null, ticket: null, pct_no_rent: null, coste_min: null, valoracion: null, resenas: null, lat: ref?.lat ?? null, lng: ref?.lng ?? null, etiqueta: 'prospecto', estado: 'pendiente', ficha: {}, cliente: {}, notas: null, geo_ok: false };
+      meter('salones', s); await guardar({ salones: [s] }); await meterEnRuta(s.id);
+    };
+  }
+  async function meterEnRuta(sid, ruta = rutaActual()) {
+    const res = L.anadirARuta(db, ruta, db.byId.get(sid), cfg, id);
+    if (res.error) return aviso(res.error, true);
+    await guardar({ ruta_salones: [res.entrada] }); cerrar(); pintar(); aviso('Añadido a la ruta');
+  }
+
+  /* ---------- km y dieta ---------- */
+  const paradas = () => entradas(rutaActual()).filter(e => e.activo).map(e => db.byId.get(e.salon_id)).filter(s => s.direccion || s.municipio);
+  function modalJornada() {
+    const r = rutaActual(), f = hoy(), jid = `${r.owner}-${f}`, j = db.jornadas.find(x => x.id === jid);
+    const base = JSON.parse(localStorage.getItem('muttto-base') || 'null');
+    modal(`<h2>Km y dieta</h2><form id="fj">
+      <label>Fecha<input type="date" name="fecha" value="${f}" max="${f}" required></label>
+      <label>Kilómetros del día<input name="km" type="number" step="0.1" min="0" value="${j?.km ?? ''}"></label>
+      <div class="acciones"><button type="button" class="btn" id="calc">Calcular por carretera</button><button type="button" class="btn" id="base">${base ? 'Cambiar punto de salida' : 'Salgo desde aquí'}</button></div>
+      <p class="gris" id="calcinfo">${base ? 'Incluye ida y vuelta desde tu punto de salida.' : 'Sin punto de salida solo se cuenta el recorrido entre salones.'} Si Google Maps te marca otra cifra, escríbela encima.</p>
+      <div class="dos"><label>Comidas<input name="comidas" type="number" min="0" max="4" value="${j?.comidas ?? 1}"></label><label>Dieta (€)<input name="dieta" type="number" step="0.01" min="0" value="${j?.dieta ?? cfg.dieta}"></label></div>
+      <label>Otros tickets (€)<input name="otros" type="number" step="0.01" min="0" value="${j?.otros ?? 0}"></label>
+      <label>Nota<input name="nota" value="${esc(j?.nota || '')}"></label>
+      <button class="btn pri grande">Guardar el día</button></form>`);
+    const fj = $('#fj');
+    fj.comidas.oninput = () => fj.dieta.value = (+fj.comidas.value || 0) * cfg.dieta;
+    $('#base').onclick = () => navigator.geolocation.getCurrentPosition(p => { localStorage.setItem('muttto-base', JSON.stringify({ lat: p.coords.latitude, lng: p.coords.longitude })); aviso('Punto de salida guardado en este móvil'); $('#calcinfo').textContent = 'Incluye ida y vuelta desde tu punto de salida.'; }, () => aviso('No se pudo leer la ubicación', true));
+    $('#calc').onclick = async ev => {
+      const b = ev.target; b.disabled = true;
+      try { const k = await calcularKm(paradas(), t => $('#calcinfo').textContent = t); fj.km.value = k.km; $('#calcinfo').textContent = k.nota; }
+      catch (e) { $('#calcinfo').textContent = 'No se pudo calcular: ' + e.message; }
+      b.disabled = false;
+    };
+    fj.onsubmit = async ev => {
+      ev.preventDefault(); const d = Object.fromEntries(new FormData(fj));
+      const fila = { id: `${r.owner}-${d.fecha}`, owner: r.owner, fecha: d.fecha, ruta_id: r.id, km: +d.km || 0, comidas: +d.comidas || 0, dieta: +d.dieta || 0, otros: +d.otros || 0, nota: d.nota };
+      meter('jornadas', fila); await guardar({ jornadas: [fila] }); cerrar(); aviso('Día guardado');
+    };
+  }
+  /* Direcciones con OpenStreetMap (1 consulta por segundo) y ruta con OSRM. Las coordenadas quedan guardadas. */
+  async function calcularKm(salones, info) {
+    const cambiados = [];
+    let aprox = 0;
+    for (const [i, s] of salones.entries()) {
+      if (s.geo_ok) continue;
+      info(`Localizando ${i + 1} de ${salones.length}…`);
+      const q = (s.direccion || '').replace(/,?\s*(bajo|local|pta|puerta)\b[^,]*/gi, '') + (s.municipio && !L.norm(s.direccion).includes(L.norm(s.municipio)) ? ', ' + s.municipio : '');
+      const res = await fetch('https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=es&q=' + encodeURIComponent(q)).then(r => r.json()).catch(() => []);
+      if (res[0]) { s.lat = +res[0].lat; s.lng = +res[0].lon; s.geo_ok = true; cambiados.push(s); } else aprox++;
+      await new Promise(ok => setTimeout(ok, 1100));
+    }
+    if (cambiados.length) await guardar({ salones: cambiados });
+    const base = JSON.parse(localStorage.getItem('muttto-base') || 'null');
+    const pts = salones.filter(s => s.lat != null);
+    if (base) { pts.unshift(base); pts.push(base); }
+    if (pts.length < 2) throw new Error('no hay suficientes direcciones localizadas');
+    const aviso2 = aprox ? ` ${aprox} direcciones no se han encontrado y van con posición aproximada.` : '';
+    try {
+      const r = await fetch(`https://router.project-osrm.org/route/v1/driving/${pts.map(p => p.lng + ',' + p.lat).join(';')}?overview=false`).then(r => r.json());
+      if (r.code !== 'Ok') throw new Error(r.code);
+      return { km: Math.round(r.routes[0].distance / 100) / 10, nota: 'Calculado por carretera.' + aviso2 };
+    } catch {
+      let t = 0; for (let i = 1; i < pts.length; i++) t += L.km(pts[i - 1], pts[i]);
+      return { km: Math.round(t * 13.5) / 10, nota: 'Estimación (línea recta + 35 %): no hay respuesta del calculador de rutas.' + aviso2 };
+    }
+  }
+
+  /* ---------- salones ---------- */
+  const GRUPOS = [['viaje', 'Viaje'], ['tecna', 'Tecna'], ['campanas', 'Campañas'], ['mesauda', 'Mesauda'], ['yukiro', 'Yukiro'], ['mobiliario', 'Mobiliario / interiorismo'], ['form_italia', 'Formación Italia'], ['form_interna', 'Formación muttto'], ['form_yukiro', 'Formación Yukiro'], ['prueba_color', 'Prueba de color'], ['vibbro', 'La Vibbro']];
+  const grupoLinea = l => l === 'Mesauda' ? 'mesauda' : /Yukiro/.test(l) ? 'yukiro' : /Mobiliario|Interiorismo|Iluminación/.test(l) ? 'mobiliario' : /campaña/i.test(l) ? 'campanas' : /Vibbro/.test(l) ? 'vibbro' : /Formación|formación/.test(l) ? 'form_interna' : /Organic|Otros|Publicidad|Branding|Sin clasificar/.test(l) ? null : 'tecna';
+  const grupoOferta = p => p.startsWith('viaje') ? 'viaje' : p.startsWith('campana') ? 'campanas' : p === 'pedido_tecna' ? 'tecna' : p === 'interiorismo' ? 'mobiliario' : p;
+  function productosDe(s, ofertasPor) {
+    const g = new Set();
+    if (s.etiqueta === 'cliente_viaje') g.add('viaje');
+    for (const c of idxCompras.get(s.id) || []) { const x = grupoLinea(c.linea); if (x) g.add(x); }
+    for (const o of ofertasPor.get(s.id) || []) if (o.estado === 'vendido' || o.estado === 'realizado') g.add(grupoOferta(o.producto));
+    return g;
+  }
+  const porSalon = filas => filas.reduce((m, x) => (m.get(x.salon_id) || m.set(x.salon_id, []).get(x.salon_id)).push(x) && m, new Map());
+  const opc = (lista, sel, todo) => `<option value="">${todo}</option>` + lista.map(([k, t]) => `<option value="${k}" ${k === sel ? 'selected' : ''}>${esc(t)}</option>`).join('');
+
+  function vSalones() {
+    $('#main').innerHTML = `<div class="filtros">
+      <input id="q" placeholder="Buscar salón, calle, municipio o teléfono" value="${esc(ui.q)}">
+      <select data-c="fEtq">${opc(Object.entries(L.ETIQUETAS), ui.fEtq, 'Todas las etiquetas')}</select>
+      <select data-c="fEst">${opc(Object.entries(L.ESTADOS), ui.fEst, 'Todos los estados')}</select>
+      ${admin() ? `<select data-c="fOwn">${opc([...comerciales().map(c => [c, nombreC(c)]), ['-', 'Sin asignar']], ui.fOwn, 'Todos los comerciales')}</select>` : ''}
+    </div><div id="lista"></div>`;
+    const lista = () => {
+      const q = L.norm(ui.q.trim());
+      const res = db.salones.filter(s => (!ui.fEtq || s.etiqueta === ui.fEtq) && (!ui.fEst || s.estado === ui.fEst) && (!ui.fOwn || (ui.fOwn === '-' ? !s.owner : s.owner === ui.fOwn)) &&
+        (!q || L.norm(`${s.nombre} ${s.direccion} ${s.municipio} ${s.telefono}`).includes(q)))
+        .sort((a, b) => (a.prio || 'Z').localeCompare(b.prio || 'Z') || a.nombre.localeCompare(b.nombre));
+      const ver = res.slice(0, ui.pag * 60);
+      $('#lista').innerHTML = `<p class="gris">${nf(res.length)} salones</p><div class="rejilla">${ver.map(s => `<article class="card"><div class="top"><span class="tag">${esc(s.prio || '–')}</span><span class="tag">${esc(L.ESTADOS[s.estado])}</span>${s.etiqueta !== 'prospecto' ? `<span class="tag cli">${esc(L.ETIQUETAS[s.etiqueta])}</span>` : ''}</div>
+        <button class="nombre" data-a="ficha" data-id="${esc(s.id)}">${esc(s.nombre)}</button><div class="gris">${esc(s.municipio || 'Sin dirección')}${s.ticket ? ' · ticket ' + nf(s.ticket) + ' €' : ''}${admin() ? ' · ' + nombreC(s.owner) : ''}</div></article>`).join('')}</div>
+        ${res.length > ver.length ? '<button class="btn grande" data-a="mas">Ver más</button>' : ''}`;
+    };
+    $('#q').oninput = e => { ui.q = e.target.value; ui.pag = 1; lista(); };
+    ui.relista = lista; lista();
+  }
+
+  function vClientes() {
+    const ofertasPor = porSalon(db.ofertas);
+    const desde3 = L.iso(L.dia(hoy()) - 92).slice(0, 7);
+    let cli = db.salones.filter(s => s.etiqueta !== 'prospecto' || (ofertasPor.get(s.id) || []).some(o => o.estado === 'vendido'))
+      .map(s => { const cs = idxCompras.get(s.id) || []; return { s, g: productosDe(s, ofertasPor), total: cs.reduce((t, c) => t + +c.importe, 0), ult3: cs.filter(c => c.mes >= desde3).reduce((t, c) => t + +c.importe, 0), ult: cs.reduce((m, c) => c.mes > m ? c.mes : m, '') }; });
+    if (ui.cprod) cli = cli.filter(x => x.g.has(ui.cprod));
+    cli.sort((a, b) => b.ult3 - a.ult3 || b.total - a.total || a.s.nombre.localeCompare(b.s.nombre));
+    $('#main').innerHTML = `<div class="filtros"><select data-c="cprod">${opc(GRUPOS, ui.cprod, 'Han comprado: cualquier cosa')}</select><span class="gris">${cli.length} clientes</span>
+      <button class="btn" data-a="repartir">Meter clientes en las rutas</button></div>
+      <div class="scroll"><table class="matriz"><thead><tr><th>Salón</th><th>Etiqueta</th>${admin() ? '<th>Comercial</th>' : ''}<th class="n">Últ. 3 meses</th><th class="n">Histórico</th><th>Última compra</th>${GRUPOS.map(g => `<th class="v">${g[1]}</th>`).join('')}</tr></thead>
+      <tbody>${cli.map(x => `<tr><th><button class="nombre" data-a="ficha" data-id="${esc(x.s.id)}">${esc(x.s.nombre)}</button></th><td>${esc(L.ETIQUETAS[x.s.etiqueta])}</td>${admin() ? `<td>${nombreC(x.s.owner)}</td>` : ''}<td class="n">${eur(x.ult3)}</td><td class="n">${eur(x.total)}</td><td>${x.ult ? x.ult.split('-').reverse().join('/') : '—'}</td>${GRUPOS.map(g => `<td class="c">${x.g.has(g[0]) ? '✓' : ''}</td>`).join('')}</tr>`).join('')}</tbody></table></div>
+      <p class="gris">Importes sin IVA. Las compras llegan del último volcado de facturación; lo que se vende desde aquí aparece en cada ficha como oferta vendida.</p>`;
+  }
+
+  async function repartir() {
+    let nuevas = [], sin = [];
+    for (const o of admin() ? comerciales() : [yo.comercial]) { const r = L.repartirClientes(db, o, cfg, id); nuevas.push(...r.nuevas); sin.push(...r.sin); }
+    if (nuevas.length) await guardar({ ruta_salones: nuevas });
+    pintar();
+    aviso(`${nuevas.length} clientes añadidos a rutas.` + (sin.length ? ` ${sin.length} quedan fuera por distancia o falta de hueco.` : ''));
+  }
+
+  /* ---------- ficha ---------- */
+  function ficha(sid) {
+    const s = db.byId.get(sid), f = s.ficha || {};
+    const visitas = L.visitasDe(db, sid), ofertas = db.ofertas.filter(o => o.salon_id === sid).sort((a, b) => b.fecha.localeCompare(a.fecha));
+    const compras = idxCompras.get(sid) || [];
+    const años = [...new Set(compras.map(c => c.mes.slice(0, 4)))].sort();
+    const lineas = [...new Set(compras.map(c => c.linea))].map(l => ({ l, v: años.map(a => compras.filter(c => c.linea === l && c.mes.startsWith(a)).reduce((t, c) => t + +c.importe, 0)) })).sort((a, b) => b.v.reduce((x, y) => x + y, 0) - a.v.reduce((x, y) => x + y, 0));
+    const carta = L.analizarCarta(f.carta, cfg.eur_min), rojos = carta.filter(c => c.rojo).length;
+    const campo = (n, t, extra = '') => `<label>${t}<input name="${n}" value="${esc(s[n])}" ${extra}></label>`;
+    const enRutas = db.ruta_salones.filter(e => e.salon_id === sid && e.activo && e.tipo !== 'banquillo').map(e => db.rutas.find(r => r.id === e.ruta_id)).filter(Boolean);
+    const rutasPosibles = db.rutas.filter(r => r.owner === s.owner).sort((a, b) => a.bloque.localeCompare(b.bloque) || a.dia - b.dia);
+    const semanaDe = r => db.bloques.find(b => b.id === r.bloque);
+    modal(`<h2>${esc(s.nombre)}</h2>
+      <div class="top"><span class="tag">${esc(s.prio || '–')}</span><span class="tag">${esc(L.ESTADOS[s.estado])}</span><span class="tag ${L.esCliente(s) ? 'cli' : ''}">${esc(L.ETIQUETAS[s.etiqueta])}</span></div>
+      <p class="gris">${esc(s.direccion || s.municipio || 'Sin dirección')}</p>
+      <div class="acciones"><button class="btn pri" data-a="visita" data-id="${esc(sid)}">Registrar visita</button>
+        ${s.telefono && /\d/.test(s.telefono) ? `<a class="btn" href="tel:${esc(s.telefono.replace(/[^\d+]/g, ''))}">Llamar</a>` : ''}
+        <a class="btn" target="_blank" rel="noopener" href="${esc(/^https:\/\/www\.google\.com\/maps\//.test(s.maps) ? s.maps : 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(s.nombre + ', ' + (s.direccion || s.municipio || '')))}">Ubicación</a>
+        ${s.instagram && s.instagram.startsWith('@') ? `<a class="btn" target="_blank" rel="noopener" href="https://www.instagram.com/${encodeURIComponent(s.instagram.slice(1))}/">Instagram</a>` : ''}</div>
+      <div class="kpis"><div><span>Ticket medio</span><b>${s.ticket ? nf(s.ticket, 2) + ' €' : '—'}</b></div><div><span>Colaboradores</span><b>${s.trabajadores ?? '—'}</b></div>
+        <div><span>Comprado</span><b>${eur(compras.reduce((t, c) => t + +c.importe, 0))}</b></div><div><span>Ofrecido desde el CRM</span><b>${eur(ofertas.reduce((t, o) => t + +o.importe, 0))}</b></div></div>
+      <p class="gris">${enRutas.length ? 'En ruta: ' + enRutas.map(r => `${esc(semanaDe(r)?.nombre)} · Día ${r.dia}`).join(', ') : 'No está en ninguna ruta.'}</p>
+      ${rutasPosibles.length ? `<div class="dos"><select id="aruta">${rutasPosibles.map(r => `<option value="${r.id}">Semana ${semanaDe(r)?.orden} · Día ${r.dia} · ${esc(r.zona)}</option>`).join('')}</select><button class="btn" id="baruta">Añadir a esa ruta</button></div>` : ''}
+
+      <details open><summary>Visitas y observaciones (${visitas.length})</summary>
+        ${visitas.map(v => `<div class="fila"><div><b>${fechaES(v.fecha)} · ${L.RESULTADOS[v.resultado]?.txt || ''}</b><div>${esc(v.observaciones)}</div>${v.proxima ? `<div class="gris">Próximo contacto: ${fechaES(v.proxima)}</div>` : ''}</div></div>`).join('') || '<p class="vacio">Todavía sin visitas.</p>'}</details>
+
+      <details open><summary>Ofertas y ventas (${ofertas.length})</summary>
+        ${ofertas.map(o => `<div class="fila"><div><b>${esc(cfg.catalogo.find(x => x[0] === o.producto)?.[1] || o.producto)}</b><div class="gris">${fechaES(o.fecha)} · ${eur(o.importe)}${o.nota ? ' · ' + esc(o.nota) : ''}</div></div>
+          <select data-oferta="${esc(o.id)}">${[['ofrecido', 'Ofrecido'], ['vendido', 'Vendido'], ['realizado', 'Hecho / asistió'], ['rechazado', 'No le interesa']].map(([k, t]) => `<option value="${k}" ${o.estado === k ? 'selected' : ''}>${t}</option>`).join('')}</select></div>`).join('')}
+        <form id="fo" class="linea"><select name="producto" required>${cfg.catalogo.map(([k, t]) => `<option value="${k}">${esc(t)}</option>`).join('')}</select><input name="importe" type="number" step="0.01" min="0" placeholder="€"><select name="estado"><option value="ofrecido">Ofrecido</option><option value="vendido">Vendido</option><option value="realizado">Hecho / asistió</option><option value="rechazado">No le interesa</option></select><input name="nota" placeholder="Nota"><button class="btn">Añadir</button></form></details>
+
+      ${compras.length ? `<details><summary>Qué ha comprado (sin IVA)</summary><div class="scroll"><table><thead><tr><th>Línea</th>${años.map(a => `<th class="n">${a}</th>`).join('')}</tr></thead><tbody>${lineas.map(x => `<tr><th>${esc(x.l)}</th>${x.v.map(v => `<td class="n">${v ? eur(v) : '—'}</td>`).join('')}</tr>`).join('')}</tbody></table></div></details>` : ''}
+
+      <details><summary>Lista de precios${carta.length ? ` (${rojos} de ${carta.length} por debajo del mínimo)` : ''}</summary>
+        ${carta.length ? `<div class="scroll"><table><thead><tr><th>Servicio</th><th class="n">Precio</th><th>Tiempo</th><th class="n">€/min</th><th class="n">Mínimo muttto</th></tr></thead><tbody>${carta.map(c => `<tr class="${c.rojo ? 'rojo' : ''}"><th>${esc(c.servicio)}</th><td class="n">${esc(c.precio)}</td><td>${esc(c.tiempo)}</td><td class="n">${esc(c.eurmin ?? '—')}</td><td class="n">${c.muttto ? c.muttto + ' €' : '—'}</td></tr>`).join('')}</tbody></table></div>` : `<p class="vacio">Sin carta leída. Apunta aquí 3 servicios en la visita (color raíz, mechas, corte + secado).</p>`}
+        <form id="fc" class="linea"><input name="servicio" placeholder="Servicio" required><input name="precio" type="number" step="0.01" min="0" placeholder="Precio €" required><input name="min" type="number" min="1" placeholder="Minutos" required><button class="btn">Añadir precio</button></form></details>
+
+      <details><summary>Equipo, marcas y guion de este salón</summary>
+        ${[['Horario', f.horario], ['Valoración', f.valoracion || (s.valoracion ? `${s.valoracion} · ${s.resenas || 0} reseñas en Google` : '')], ['Equipo', f.equipo], ['Marcas que usa', f.marcas], ['Para el guion', f.frase], ['Aviso', f.aviso], ['Servicios', s.servicios]].filter(x => x[1]).map(([t, v]) => `<p><b>${t}:</b> ${esc(v)}</p>`).join('') || '<p class="vacio">Sin datos.</p>'}</details>
+
+      <details><summary>Editar ficha</summary><form id="fe">
+        ${campo('nombre', 'Nombre', 'required')}${campo('direccion', 'Dirección')}
+        <div class="dos">${campo('municipio', 'Municipio')}${campo('cp', 'Código postal')}</div>
+        <div class="dos">${campo('telefono', 'Teléfono', 'type="tel"')}${campo('email', 'Email', 'type="email"')}</div>
+        <div class="dos">${campo('instagram', 'Instagram')}${campo('trabajadores', 'Colaboradores', 'type="number" min="0" step="0.5"')}</div>
+        <div class="dos">${campo('ticket', 'Ticket medio (€)', 'type="number" min="0" step="0.01"')}<label>Etiqueta<select name="etiqueta">${Object.entries(L.ETIQUETAS).map(([k, t]) => `<option value="${k}" ${s.etiqueta === k ? 'selected' : ''}>${t}</option>`).join('')}</select></label></div>
+        <label>Estado<select name="estado">${Object.entries(L.ESTADOS).map(([k, t]) => `<option value="${k}" ${s.estado === k ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
+        ${admin() ? `<label>Comercial<select name="owner">${opc(comerciales().map(c => [c, nombreC(c)]), s.owner, 'Sin asignar')}</select></label>` : ''}
+        <label>Notas<textarea name="notas" rows="3">${esc(s.notas)}</textarea></label><button class="btn pri">Guardar ficha</button></form></details>`, pintar);
+
+    $('#baruta') && ($('#baruta').onclick = async () => {
+      const res = L.anadirARuta(db, db.rutas.find(r => r.id === $('#aruta').value), s, cfg, id);
+      if (res.error) return aviso(res.error, true);
+      await guardar({ ruta_salones: [res.entrada] }); ficha(sid); aviso('Añadido a la ruta');
+    });
+    $('#fo').onsubmit = async ev => {
+      ev.preventDefault(); const d = Object.fromEntries(new FormData(ev.target));
+      const o = { id: id(), salon_id: sid, owner: s.owner, producto: d.producto, estado: d.estado, importe: +d.importe || +(cfg.catalogo.find(x => x[0] === d.producto)?.[2] || 0), fecha: hoy(), nota: d.nota };
+      db.ofertas.push(o); await guardar({ ofertas: [o] }); ficha(sid);
+    };
+    $('#modal').querySelectorAll('[data-oferta]').forEach(sel => sel.onchange = async () => {
+      const o = db.ofertas.find(x => x.id === sel.dataset.oferta); o.estado = sel.value; await guardar({ ofertas: [o] }); aviso('Oferta actualizada');
+    });
+    $('#fc').onsubmit = async ev => {
+      ev.preventDefault(); const d = Object.fromEntries(new FormData(ev.target));
+      const es = n => (+n).toFixed(2).replace('.', ',');
+      s.ficha = { ...f, carta: [...(f.carta || []), ['', d.servicio, es(d.precio) + ' €', d.min + ' min', es(d.precio / d.min)]] };
+      await guardar({ salones: [s] }); ficha(sid);
+    };
+    $('#fe').onsubmit = async ev => {
+      ev.preventDefault(); const d = Object.fromEntries(new FormData(ev.target));
+      const antes = { owner: s.owner, estado: s.estado };
+      for (const [k, v] of Object.entries(d)) s[k] = v === '' ? null : ['trabajadores', 'ticket'].includes(k) ? +v : v;
+      if (d.direccion !== undefined) s.geo_ok = false;
+      const cambios = { salones: [s], ruta_salones: [], nuevos: [] };
+      const movido = 'owner' in d && antes.owner !== s.owner;
+      if (movido || (antes.estado !== s.estado && ['descartado', 'no_contactar'].includes(s.estado))) {
+        const quitadas = db.ruta_salones.filter(e => e.salon_id === sid && e.activo);
+        quitadas.forEach(e => { e.activo = false; cambios.ruta_salones.push(e); });
+        for (const rid of new Set(quitadas.filter(e => e.tipo === 'nuevo').map(e => e.ruta_id))) L.rellenar(db, db.rutas.find(r => r.id === rid), cfg, id, cambios);
+      }
+      if (movido) {   // el historial acompaña al salón
+        for (const t of ['visitas', 'ofertas']) cambios[t] = db[t].filter(x => x.salon_id === sid).map(x => (x.owner = s.owner, x));
+      }
+      await guardar(cambios); ficha(sid); aviso('Ficha guardada');
+    };
+  }
+
+  /* ---------- guion ---------- */
+  function vGuion() {
+    $('#main').innerHTML = `<div class="texto"><h2>Guion de visita</h2><pre>${esc((cfg.guion || 'Sin guion cargado.').replaceAll('[tu nombre]', nombreC(yo.comercial)))}</pre></div>`;
+  }
+
+  /* ---------- panel de dirección ---------- */
+  function rango() {
+    const h = hoy(), c = L.ciclo(h, cfg), d = L.dia(h), lunes = d - (c.diaSemana - 1);
+    return ({ semana: [L.iso(lunes), L.iso(lunes + 6)], ciclo: [c.desde, c.hasta], mes: [h.slice(0, 7) + '-01', h.slice(0, 7) + '-31'], año: [h.slice(0, 4) + '-01-01', h.slice(0, 4) + '-12-31'], todo: ['2000-01-01', '2999-12-31'] })[ui.periodo];
+  }
+  function barras(pares, fmt = nf) {
+    const max = Math.max(1, ...pares.map(p => p[1]));
+    return pares.map(([t, v]) => `<div class="barra"><span>${esc(t)}</span><i><u style="width:${(v / max) * 100}%"></u></i><b>${fmt(v)}</b></div>`).join('') || '<p class="vacio">Sin datos en este periodo.</p>';
+  }
+  function vPanel() {
+    const [desde, hasta] = rango(), cs = comerciales();
+    const R = cs.map(c => ({ c, r: L.resumen(db, c, desde, hasta, cfg) })), T = L.resumen(db, null, desde, hasta, cfg);
+    const tabla = (filas) => `<div class="scroll"><table><thead><tr><th></th>${R.map(x => `<th class="n">${nombreC(x.c)}</th>`).join('')}<th class="n">Total empresa</th></tr></thead><tbody>${filas.map(([t, f, fmt = nf]) => `<tr><th>${t}</th>${[...R.map(x => x.r), T].map(r => `<td class="n">${f(r) == null ? '—' : fmt(f(r))}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+    const prod = {};
+    for (const o of T.ofertas) { const p = prod[o.producto] ||= { n: 0, of: 0, ve: 0, no: 0, pe: 0 }; p.n++; p.of += +o.importe; if (o.estado === 'vendido' || o.estado === 'realizado') p.ve += +o.importe; else if (o.estado === 'rechazado') p.no += +o.importe; else p.pe += +o.importe; }
+    const lineas = {};
+    for (const c of T.detalleCompras) lineas[c.linea] = (lineas[c.linea] || 0) + +c.importe;
+    const ciclo = L.ciclo(hoy(), cfg);
+    const rutas = db.rutas.map(r => {
+      const b = db.bloques.find(x => x.id === r.bloque), es = entradas(r).map(e => L.columna(db, e, ciclo.desde, ciclo.hasta));
+      const n = k => es.filter(x => x === k).length, total = es.filter(x => x && x !== 'quitado' && x !== 'fuera').length, hechos = total - n('porvisitar');
+      return { r, b, total, hechos, seg: n('seguimiento'), av: n('avanzado'), fuera: n('fuera'), pct: total ? hechos / total : 0 };
+    }).sort((a, b) => a.b.orden - b.b.orden || a.r.owner.localeCompare(b.r.owner) || a.r.dia - b.r.dia);
+    const limite = L.iso(L.dia(hoy()) - 92).slice(0, 7);
+    const dormidos = db.salones.filter(s => s.etiqueta !== 'prospecto').map(s => ({ s, ult: (idxCompras.get(s.id) || []).reduce((m, c) => c.mes > m ? c.mes : m, '') })).filter(x => x.ult && x.ult < limite);
+    $('#main').innerHTML = `<div class="filtros"><label>Periodo<select data-c="periodo">${[['semana', 'Esta semana'], ['ciclo', 'Este ciclo'], ['mes', 'Este mes'], ['año', 'Este año'], ['todo', 'Todo']].map(([k, t]) => `<option value="${k}" ${ui.periodo === k ? 'selected' : ''}>${t}</option>`).join('')}</select></label><span class="gris">${ui.periodo === 'todo' ? '' : (ui.periodo === 'ciclo' && L.ciclo(hoy(), cfg).numero === 1 ? 'Hasta el ' : fechaES(desde) + ' – ') + fechaES(hasta)}</span></div>
+      <div class="kpis"><div><span>Visitas</span><b>${nf(T.visitas)}</b></div><div><span>Reuniones agendadas</span><b>${nf(T.reuniones)}</b></div><div><span>Clientes nuevos</span><b>${nf(T.altas)}</b></div><div><span>Vendido (CRM)</span><b>${eur(T.vendido)}</b></div><div><span>Pendiente de respuesta</span><b>${eur(T.pendiente)}</b></div><div><span>Gasto de calle</span><b>${eur(T.gasto)}</b></div></div>
+      <section><h3>Actividad por comercial</h3>${tabla([['Visitas', r => r.visitas], ['Atendidas', r => r.atendidas], ['No atendidas', r => r.porResultado.N || 0], ['En seguimiento', r => r.porResultado.S || 0], ['Reuniones agendadas', r => r.reuniones], ['Clientes nuevos', r => r.altas], ['Descartados', r => r.porResultado.X || 0], ['No contactar', r => r.porResultado.NC || 0]])}</section>
+      <section><h3>Estado de las oportunidades (hoy)</h3>${tabla(Object.entries(L.ESTADOS).map(([k, t]) => [t, r => r.estados[k] || 0]))}</section>
+      <p class="gris">El total empresa incluye los salones todavía sin comercial.</p><section><h3>Dinero</h3>${tabla([['Ofrecido', r => r.ofrecido, eur], ['Vendido', r => r.vendido, eur], ['Pendiente', r => r.pendiente, eur], ['No conseguido', r => r.perdido, eur], ['Compras de los meses del periodo (sin IVA)', r => r.compras, eur], ['Km', r => r.km, v => nf(v, 1)], ['Dietas', r => r.dietas, eur], ['Gasto total (dietas, tickets y km)', r => r.gasto, eur], ['Gasto por visita', r => r.porVisita, eur], ['Gasto por cliente nuevo', r => r.porAlta, eur]])}</section>
+      <section><h3>Por producto o servicio</h3>${Object.keys(prod).length ? `<div class="scroll"><table><thead><tr><th>Producto</th><th class="n">Veces</th><th class="n">Ofrecido</th><th class="n">Vendido</th><th class="n">Pendiente</th><th class="n">No conseguido</th></tr></thead><tbody>${Object.entries(prod).sort((a, b) => b[1].of - a[1].of).map(([k, p]) => `<tr><th>${esc(cfg.catalogo.find(x => x[0] === k)?.[1] || k)}</th><td class="n">${p.n}</td><td class="n">${eur(p.of)}</td><td class="n">${eur(p.ve)}</td><td class="n">${eur(p.pe)}</td><td class="n">${eur(p.no)}</td></tr>`).join('')}</tbody></table></div>` : '<p class="vacio">Aún no hay ofertas registradas en este periodo.</p>'}</section>
+      <section><h3>Compras por línea</h3>${barras(Object.entries(lineas).sort((a, b) => b[1] - a[1]).slice(0, 12), eur)}</section>
+      <section><h3>Estado de las rutas en este ciclo</h3><div class="scroll"><table><thead><tr><th>Ruta</th><th>Comercial</th><th class="n">Hechos</th><th>Avance</th><th class="n">Seguimiento</th><th class="n">Reunión/cliente</th><th class="n">Fuera</th></tr></thead><tbody>${rutas.map(x => `<tr><th><button class="nombre" data-a="irruta" data-r="${esc(x.r.id)}">S${x.b.orden} · Día ${x.r.dia} · ${esc(x.r.zona)}</button></th><td>${nombreC(x.r.owner)}</td><td class="n">${x.hechos}/${x.total}</td><td><i class="prog"><u style="width:${x.pct * 100}%"></u></i></td><td class="n">${x.seg}</td><td class="n">${x.av}</td><td class="n">${x.fuera}</td></tr>`).join('')}</tbody></table></div></section>
+      <section><h3>Clientes que llevan más de 3 meses sin comprar (${dormidos.length})</h3>${dormidos.sort((a, b) => b.ult.localeCompare(a.ult)).map(x => `<div class="fila"><div><button class="nombre" data-a="ficha" data-id="${esc(x.s.id)}">${esc(x.s.nombre)}</button><div class="gris">${nombreC(x.s.owner)} · última compra ${x.ult.split('-').reverse().join('/')}</div></div></div>`).join('') || '<p class="vacio">Ninguno.</p>'}</section>`;
+  }
+
+  /* ---------- ajustes ---------- */
+  function vAjustes() {
+    const sin = db.salones.filter(s => !s.owner).length;
+    const campo = (k, t, tipo = 'number') => `<label>${t}<input name="${k}" type="${tipo}" step="any" value="${esc(cfg[k])}" required></label>`;
+    $('#main').innerHTML = `<section><h3>Reglas de ruta</h3><form id="fcfg"><div class="dos">${campo('inicio_ciclo', 'Primer lunes del ciclo', 'date')}${campo('semanas_ciclo', 'Semanas por ciclo')}</div>
+        <div class="dos">${campo('nuevos_dia', 'Salones nuevos al día')}${campo('extras_dia', 'Máximo de extras y clientes')}</div>
+        <div class="dos">${campo('dieta', 'Dieta por comida (€)')}${campo('eur_km', 'Coste por km (€)')}</div><div class="dos">${campo('eur_min', 'Precio mínimo por minuto de servicio (€)')}<span></span></div><button class="btn pri">Guardar</button></form></section>
+      <section><h3>Orden de los bloques en el ciclo</h3>${comerciales().map(c => `<p><b>${nombreC(c)}</b></p>${bloquesDe(c).map(b => `<div class="fila"><div>Semana ${b.orden} · ${esc(b.nombre)}</div>${b.orden > 1 ? `<button class="btn mini" data-a="adelantar" data-id="${esc(b.id)}">↑</button>` : ''}</div>`).join('')}`).join('')}</section>
+      <section><h3>Salones sin comercial (${sin})</h3><p class="gris">Son sobre todo clientes sin dirección en el listado. Asígnalos desde su ficha.</p><button class="btn" data-a="sinasignar">Ver y asignar</button></section>
+      <section><h3>Copia de seguridad</h3><button class="btn" data-a="exportar">Descargar todo (JSON)</button></section>`;
+    $('#fcfg').onsubmit = async ev => {
+      ev.preventDefault();
+      for (const [k, v] of new FormData(ev.target)) cfg[k] = k === 'inicio_ciclo' ? v : +v;
+      await guardar({ config: [{ id: 1, data: cfg }] }); aviso('Reglas guardadas');
+    };
+  }
+  async function adelantar(bid) {
+    const b = db.bloques.find(x => x.id === bid), otro = db.bloques.find(x => x.owner === b.owner && x.orden === b.orden - 1);
+    [b.orden, otro.orden] = [otro.orden, b.orden];
+    await guardar({ bloques: [b, otro] }); pintar();
+  }
+  function exportar() {
+    const copia = { ...db }; delete copia.byId;
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([JSON.stringify(copia)], { type: 'application/json' }));
+    a.download = `muttto-crm-copia-${hoy()}.json`; a.click(); URL.revokeObjectURL(a.href);
+  }
+
+  /* ---------- eventos ---------- */
+  const acciones = {
+    cerrar,
+    soy: b => { Store.entrarComo({ rol: b.dataset.rol, comercial: b.dataset.c || null }); arrancar(); },
+    salir: async () => { await Store.salir(); location.reload(); },
+    vista: b => { ui.vista = b.dataset.v; ui.pag = 1; pintar(); window.scrollTo(0, 0); },
+    dia: b => { ui.dia = +b.dataset.d; ui.col = 'porvisitar'; pintar(); },
+    col: b => { ui.col = b.dataset.k; pintar(); },
+    ficha: b => ficha(b.dataset.id),
+    visita: b => modalVisita(b.dataset.id),
+    quitar: b => quitar(b.dataset.id),
+    subir: b => mover(b.dataset.id, -1),
+    bajar: b => mover(b.dataset.id, 1),
+    anadir: modalAnadir,
+    meter: b => meterEnRuta(b.dataset.id),
+    jornada: modalJornada,
+    maps: () => {
+      const c = L.ciclo(hoy(), cfg);
+      let s = entradas(rutaActual()).filter(e => e.activo && L.columna(db, e, c.desde, c.hasta) === 'porvisitar').map(e => db.byId.get(e.salon_id));
+      if (!s.length) s = paradas();
+      if (!s.length) return aviso('No hay paradas en esta ruta', true);
+      const urls = L.enlacesMaps(s);
+      modal(`<h2>Recorrido en Google Maps</h2>${urls.map((u, i) => `<p><a class="btn pri grande" target="_blank" rel="noopener" href="${esc(u)}">Abrir recorrido${urls.length > 1 ? ' ' + (i + 1) : ''}</a></p>`).join('')}<ol>${s.map(x => `<li>${esc(x.nombre)}</li>`).join('')}</ol>`);
+    },
+    mas: () => { ui.pag++; ui.relista(); },
+    repartir,
+    irruta: b => { const r = db.rutas.find(x => x.id === b.dataset.r); ui.comercial = r.owner; ui.semana = db.bloques.find(x => x.id === r.bloque).orden; ui.dia = r.dia; ui.vista = 'ruta'; pintar(); },
+    adelantar: b => adelantar(b.dataset.id),
+    sinasignar: () => { ui.vista = 'salones'; ui.fOwn = '-'; ui.q = ui.fEtq = ui.fEst = ''; pintar(); },
+    exportar
+  };
+  document.addEventListener('click', e => { const b = e.target.closest('[data-a]'); if (b && acciones[b.dataset.a]) acciones[b.dataset.a](b); });
+  document.addEventListener('change', e => {
+    const k = e.target.dataset.c;
+    if (!k) return;
+    ui[k] = ['semana'].includes(k) ? +e.target.value : e.target.value; ui.pag = 1;
+    if (k === 'semana' || k === 'comercial') { ui.col = 'porvisitar'; }
+    pintar();
+  });
+  arrancar();
+})();
