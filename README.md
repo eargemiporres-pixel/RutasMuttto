@@ -4,6 +4,22 @@ CRM de calle para los comerciales: rutas por semana y día, visitas, ofertas, fi
 
 **Este repositorio es público: aquí solo va el programa.** Los datos de salones y ventas (`datos-muttto.json`) no se suben nunca; se cargan desde la propia app.
 
+## Enlaces
+
+| Para | Enlace (modo prueba) |
+|---|---|
+| Dirección · panel | <https://eargemiporres-pixel.github.io/RutasMuttto/?soy=direccion#panel> |
+| Dirección · rutas | <https://eargemiporres-pixel.github.io/RutasMuttto/?soy=direccion#ruta> |
+| Dirección · salones | <https://eargemiporres-pixel.github.io/RutasMuttto/?soy=direccion#salones> |
+| Dirección · clientes | <https://eargemiporres-pixel.github.io/RutasMuttto/?soy=direccion#clientes> |
+| Dirección · ajustes | <https://eargemiporres-pixel.github.io/RutasMuttto/?soy=direccion#ajustes> |
+| Emilio · mi ruta | <https://eargemiporres-pixel.github.io/RutasMuttto/?soy=emilio#ruta> |
+| Emilio · mis clientes | <https://eargemiporres-pixel.github.io/RutasMuttto/?soy=emilio#clientes> |
+| Jose · mi ruta | <https://eargemiporres-pixel.github.io/RutasMuttto/?soy=jose#ruta> |
+| Jose · mis clientes | <https://eargemiporres-pixel.github.io/RutasMuttto/?soy=jose#clientes> |
+
+Con la base de datos conectada, `?soy=` se ignora: entra quien inicia sesión y quedan los `#panel`, `#ruta`…
+
 ## Probarlo (modo prueba)
 
 Abre `index.html` (doble clic) o la web publicada, elige `datos-muttto.json` y entra como Emilio, Jose o Dirección.

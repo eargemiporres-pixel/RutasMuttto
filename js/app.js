@@ -10,6 +10,12 @@
   const fechaES = f => f ? f.split('-').reverse().join('/') : '';
 
   let yo, db, cfg;
+  const LOGO = window.__LOGO__ || 'assets/logo-muttto.png';
+  const marca = `<img class="logo-g" src="${LOGO}" alt="muttto · the beauty lab"><h1>Rutas comerciales</h1>`;
+  const VISTAS = { admin: ['panel', 'ruta', 'salones', 'clientes', 'ajustes'], comercial: ['ruta', 'salones', 'clientes', 'guion'] };
+  /* Enlaces directos: #panel, #ruta, #salones… y, solo en modo prueba, ?soy=emilio|jose|direccion */
+  const pedida = () => { const v = location.hash.slice(1); return VISTAS[yo.rol]?.includes(v) ? v : null; };
+  const ponerHash = () => { if (location.hash !== '#' + ui.vista) history.replaceState(null, '', location.pathname + location.search + '#' + ui.vista); };
   const ui = { vista: null, comercial: null, semana: null, dia: null, col: 'porvisitar', q: '', fEtq: '', fEst: '', fProd: '', pag: 1, periodo: 'ciclo', cq: '', cprod: '' };
   const admin = () => yo.rol === 'admin';
 
@@ -61,6 +67,8 @@
   /* ---------- arranque ---------- */
   async function arrancar() {
     try {
+      const soy = new URLSearchParams(location.search).get('soy');
+      if (!Store.nube && ['emilio', 'jose', 'direccion'].includes(soy)) Store.entrarComo(soy === 'direccion' ? { rol: 'admin', comercial: null } : { rol: 'comercial', comercial: soy });
       yo = await Store.sesion();
       if (!Store.nube) {
         const hay = (await Store.cargar()).salones.length;
@@ -73,7 +81,7 @@
       if (yo.rol === 'sin_alta' || (yo.rol === 'comercial' && !yo.comercial)) return pantallaSinAlta();
       await cargar();
       if (Store.nube && !db.salones.length && admin()) return pantallaImportar();
-      ui.vista = admin() ? 'panel' : 'ruta';
+      ui.vista = pedida() || (admin() ? 'panel' : 'ruta');
       ui.comercial = admin() ? 'emilio' : yo.comercial;
       const c = L.ciclo(hoy(), cfg);
       ui.semana = c.semana; ui.dia = Math.min(c.diaSemana, 6);
@@ -86,7 +94,7 @@
     await Store.importar(Seed.tablas(seed, seed.config, L), progreso);
   }
   function pantallaImportar() {
-    $('#app').innerHTML = `<div class="centro"><h1>muttto · rutas</h1>
+    $('#app').innerHTML = `<div class="centro">${marca}
       <p>Carga el fichero de datos <b>datos-muttto.json</b> (salones, rutas y compras). Solo hace falta una vez.</p>
       <label class="btn pri">Elegir fichero<input type="file" accept=".json" id="fseed" hidden></label><p id="prog" class="gris"></p></div>`;
     $('#fseed').onchange = async e => {
@@ -99,12 +107,12 @@
   }
   function pantallaEntrar() {
     if (!Store.nube) {
-      $('#app').innerHTML = `<div class="centro"><h1>muttto · rutas</h1><p class="nota">Modo prueba: los datos se quedan en este dispositivo y cualquiera puede elegir perfil. Para el equipo, conecta la base de datos (ver README).</p>
+      $('#app').innerHTML = `<div class="centro">${marca}<p class="nota">Modo prueba: los datos se quedan en este dispositivo y cualquiera puede elegir perfil. Para el equipo, conecta la base de datos (ver README).</p>
         <button class="btn pri" data-a="soy" data-rol="comercial" data-c="emilio">Soy Emilio</button>
         <button class="btn pri" data-a="soy" data-rol="comercial" data-c="jose">Soy Jose</button>
         <button class="btn" data-a="soy" data-rol="admin">Dirección</button></div>`;
     } else {
-      $('#app').innerHTML = `<form class="centro" id="login"><h1>muttto · rutas</h1>
+      $('#app').innerHTML = `<form class="centro" id="login">${marca}
         <label>Correo<input name="email" type="email" autocomplete="username" required></label>
         <label>Contraseña<input name="password" type="password" autocomplete="current-password" required></label>
         <button class="btn pri">Entrar</button><p id="err" class="mal"></p></form>`;
@@ -124,7 +132,8 @@
     const menu = admin()
       ? [['panel', 'Panel'], ['ruta', 'Rutas'], ['salones', 'Salones'], ['clientes', 'Clientes'], ['ajustes', 'Ajustes']]
       : [['ruta', 'Mi ruta'], ['salones', 'Mis salones'], ['clientes', 'Mis clientes'], ['guion', 'Guion']];
-    $('#app').innerHTML = `<header><strong>muttto</strong><nav>${menu.map(([v, t]) => `<button data-a="vista" data-v="${v}" class="${ui.vista === v ? 'on' : ''}">${t}</button>`).join('')}</nav>
+    ponerHash();
+    $('#app').innerHTML = `<header><img class="logo" src="${LOGO}" alt="muttto"><nav>${menu.map(([v, t]) => `<button data-a="vista" data-v="${v}" class="${ui.vista === v ? 'on' : ''}">${t}</button>`).join('')}</nav>
       <button class="quien" data-a="salir" title="Salir">${esc(admin() ? 'Dirección' : nombreC(yo.comercial))} ⎋</button></header>
       ${Store.nube ? '' : '<div class="banda">Modo prueba · los cambios solo se guardan en este dispositivo</div>'}<main id="main"></main>`;
     ({ ruta: vRuta, salones: vSalones, clientes: vClientes, guion: vGuion, panel: vPanel, ajustes: vAjustes })[ui.vista]();
@@ -542,7 +551,7 @@
   const acciones = {
     cerrar,
     soy: b => { Store.entrarComo({ rol: b.dataset.rol, comercial: b.dataset.c || null }); arrancar(); },
-    salir: async () => { await Store.salir(); location.reload(); },
+    salir: async () => { await Store.salir(); location.replace(location.pathname); },
     vista: b => { ui.vista = b.dataset.v; ui.pag = 1; pintar(); window.scrollTo(0, 0); },
     dia: b => { ui.dia = +b.dataset.d; ui.col = 'porvisitar'; pintar(); },
     col: b => { ui.col = b.dataset.k; pintar(); },
@@ -577,5 +586,6 @@
     if (k === 'semana' || k === 'comercial') { ui.col = 'porvisitar'; }
     pintar();
   });
+  window.addEventListener('hashchange', () => { const v = yo && db && pedida(); if (v && v !== ui.vista) { cerrar(); ui.vista = v; pintar(); } });
   arrancar();
 })();
