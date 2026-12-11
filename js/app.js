@@ -584,6 +584,12 @@
   }
 
   /* ---------- ajustes ---------- */
+  function zonasLibres() {
+    const z = {};
+    db.salones.filter(s => !s.owner && s.etiqueta === 'prospecto').forEach(s => { const k = (s.ficha && s.ficha.zona) || s.comarca || 'Sin zona'; z[k] = (z[k] || 0) + 1; });
+    const filas = Object.entries(z).sort((a, b) => b[1] - a[1]);
+    return filas.length ? `<div class="tabla-scroll" style="max-height:320px;overflow:auto"><table class="tabla"><tbody>${filas.map(([k, n]) => `<tr><td>${esc(k)}</td><td style="text-align:right">${n}</td></tr>`).join('')}</tbody></table></div>` : '<p class="gris">No quedan salones sin asignar.</p>';
+  }
   function vAjustes() {
     const sin = db.salones.filter(s => !s.owner).length;
     const campo = (k, t, tipo = 'number') => `<label>${t}<input name="${k}" type="${tipo}" step="any" value="${esc(cfg[k])}" required></label>`;
@@ -595,6 +601,7 @@
       <section><h3>Salones sin comercial (${sin})</h3><p class="gris">Son los salones por asignar (Castellón, Alicante, Ribera…) y los clientes que solo ve dirección. Un salón por asignar entra solo en una ruta si queda a menos de ${cfg.radio_km || 10} km de sus salones.</p><button class="btn" data-a="sinasignar">Ver y asignar</button></section>
       <section><h3>Kilómetros y ubicación</h3><p class="gris">Localiza los salones con OpenStreetMap y calcula los km por carretera de cada ruta (unos 1,1 s por salón; se puede dejar a medias y seguir). Los salones sin asignar se localizan para aplicar la regla de los ${cfg.radio_km || 10} km.</p>
         <div class="acciones"><button class="btn" data-a="kmrutas">Calcular km de todas las rutas</button><button class="btn" data-a="localizarlibres">Localizar salones sin asignar</button></div><p class="gris" id="kminfo"></p></section>
+      <section class="caja"><h3>Salones sin asignar por zona</h3>${zonasLibres()}</section>
       <section><h3>Copia de seguridad</h3><button class="btn" data-a="exportar">Descargar todo (JSON)</button></section>`;
     $('#fcfg').onsubmit = async ev => {
       ev.preventDefault();

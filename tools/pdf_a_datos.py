@@ -228,6 +228,114 @@ def procesar(txt, pref, owner, prov):
         rutas.append(dict(zona=dias[d]['zona'], ids=por_dia.get(d, []), banquillo=ban))
     return salones, rutas
 
+
+# ---------- listado general de salones (CSV) ----------
+GRANDES = {'valencia', 'alicante', 'castellon de la plana', 'elche', 'torrevieja', 'benidorm', 'gandia', 'elda'}   # ciudades que se reparten por distrito / código postal
+COMARCAS = {  # nombres de zona unificados
+    'Baix Segura / La Vega Baja': 'Vega Baja', 'Vega Baja': 'Vega Baja', 'Vinalopó Mitjà / El Vinalopó Medio': 'Vinalopó Mitjà (Elda · Petrer)',
+    'Vinalopó Mitjà': 'Vinalopó Mitjà (Elda · Petrer)', "l'Alt Vinalopó / El Alto Vinalopó": 'Alt Vinalopó (Villena · Caudete)', 'Alt Vinalopó': 'Alt Vinalopó (Villena · Caudete)',
+    "l'Alacantí": "l'Alacantí (Alicante · Sant Joan)", 'Marina Alta': 'Marina Alta (Dénia · Jávea)', 'Marina Baixa': 'Marina Baixa (Benidorm · La Vila)', 'Baix Vinalopó': 'Baix Vinalopó (Elche · Crevillent)',
+    "l'Alcoià": "l'Alcoià (Alcoy · Ibi)", 'Comtat': 'El Comtat', 'Safor': 'La Safor (Gandia · Oliva)', 'La Safor': 'La Safor (Gandia · Oliva)', 'Plana Alta': 'Plana Alta (Castellón · Benicàssim)',
+    'Plana Baixa': 'Plana Baixa (Vila-real · Burriana)', 'Baix Maestrat': 'Baix Maestrat (Vinaròs · Benicarló)', "l'Alt Palància": 'Alt Palància (Segorbe)', "l'Alcalatén": 'Alcalatén', 'Ports': 'Els Ports',
+    'Ribera Alta': 'Ribera Alta (Alzira · Carcaixent)', 'Ribera Baixa': 'Ribera Baixa (Sueca · Cullera)', 'Costera': 'La Costera (Xàtiva)', "Vall d'Albaida": "Vall d'Albaida (Ontinyent)",
+    'Camp de Morvedre': 'Camp de Morvedre (Sagunt)', 'Camp de Túria': 'Camp de Túria (Llíria · Riba-roja)', "l'Horta Nord": 'Horta Nord', "l'Horta Sud": 'Horta Sud', "l'Horta Oest": 'Horta Oest',
+    'Plana de Utiel-Requena': 'Utiel-Requena', 'Hoya de Buñol': 'Hoya de Buñol', 'Serranía': 'Serranía', 'Canal de Navarrés': 'Canal de Navarrés', 'Valle de Cofrentes-Ayora': 'Cofrentes-Ayora'}
+def fnum(t):
+    t = str(t or '').strip().replace(',', '.')
+    try: return float(t)
+    except Exception: return None
+def mun_norm(m):
+    m = re.sub(r'\(.*?\)', '', m or '')
+    m = slug(m).replace('valencia-ciudad', 'valencia')
+    m = re.sub(r'^(la|el|les|els|l)-', '', m)
+    return {'valencia': 'valencia', 'alacant': 'alicante', 'castello-de-la-plana': 'castellon-de-la-plana'}.get(m, m).replace('-', ' ')
+def mun_de_dir(d):
+    p = [x.strip() for x in (d or '').split(',') if x.strip()]
+    return mun_norm(p[-1]) if p else ''
+def tel9(t): return re.sub(r'\D', '', t or '')[-9:]
+
+def integrar_csv(ruta, salones, por_id):
+    import csv, collections
+    R = list(csv.DictReader(open(ruta, encoding='utf-8-sig')))
+    print('CSV:', len(R), 'salones')
+    # 1) salones del PDF ya asignados: municipio -> comercial, código postal de València -> comercial
+    munown, cpown, comown = collections.defaultdict(collections.Counter), collections.defaultdict(collections.Counter), collections.defaultdict(collections.Counter)
+    for s in salones:
+        if not s['owner'] or s['etiqueta'] != 'prospecto': continue
+        m = mun_de_dir(s['direccion']) or mun_norm(s['municipio'])
+        munown[m][s['owner']] += 1
+        if m == 'valencia' and s.get('cp'): cpown[s['cp']][s['owner']] += 1
+    ya = {tel9(s['telefono']): s for s in salones if s.get('telefono')}
+    ya_nom = {slug(s['nombre'])[:18] + '|' + (mun_de_dir(s['direccion']) or '')[:6]: s for s in salones}
+    nuevos, enlazados = [], 0
+    for k, r in enumerate(R):
+        mun = r['Municipio'].strip(); m = mun_norm(mun); cp = (r['CP'] or '').strip() or cp_de(r['Dirección completa'])
+        tel = r['Teléfono'].strip(); t9 = tel9(tel)
+        previo = ya.get(t9) if t9 and len(t9) == 9 else None
+        previo = previo or ya_nom.get(slug(r['Nombre completo'])[:18] + '|' + m[:6])
+        com = COMARCAS.get(r['Comarca'].strip(), r['Comarca'].strip())
+        email = r['Email'].strip(); email = None if email.lower().startswith('no encontrado') else email
+        if previo:   # ya está en los PDF: solo se completa lo que le falta
+            enlazados += 1
+            for campo, v in (('email', email), ('web', r['Web'].strip() or None), ('instagram', r['Instagram (@usuario)'].strip() or None), ('telefono', tel or None)):
+                if v and not previo.get(campo): previo[campo] = v
+            previo['comarca'] = com; previo['barrio'] = previo.get('barrio') or (r['Barrio/zona'].strip() or None); previo['_mun'] = m; previo['municipio_csv'] = mun
+            continue
+        val = fnum(r['Valoración Google']) or fnum(r['Valoración Treatwell'])
+        s = dict(id='x%04d' % (k + 1), owner=None, nombre=r['Nombre completo'].strip(), municipio=mun, barrio=r['Barrio/zona'].strip() or None, comarca=com,
+            provincia=r['Provincia'].strip(), cp=cp, direccion=r['Dirección completa'].strip(), telefono=tel or None, email=email,
+            instagram=r['Instagram (@usuario)'].strip() or None, web=r['Web'].strip() or None, tipo=r['Tipo de negocio'].strip(), servicios=r['Servicios típicos'].strip() or None,
+            prio='B' if r['Cumple 3+'].startswith('Sí') else 'D', trabajadores=fnum(r['Nº trabajadores estimado']), ticket=fnum(r['Ticket medio (€)']),
+            pct_no_rent=(round(100 * fnum(r['% servicios no rentables'])) if fnum(r['% servicios no rentables']) is not None else None),
+            coste_min=fnum(r['Coste por minuto medio (€)']), valoracion=val, resenas=int(fnum(r['Reseñas Google']) or fnum(r['Nº reseñas Treatwell']) or 0) or None,
+            etiqueta='prospecto', estado='pendiente', cliente={}, geo_ok=False, maps=None, notas=None, _mun=m,
+            ficha={k2: v for k2, v in {'aviso': 'Del listado general: sin ficha completa todavía (carta de precios sin leer).', 'motivo': r['Prioridad para verificar'].strip(),
+                   'equipo': r['Evidencia'].strip(), 'valoracion': ('%s · %s reseñas en Google' % (r['Valoración Google'], r['Reseñas Google'])) if r['Valoración Google'] else '',
+                   'fuente': r['Fuente(s)'].strip()}.items() if v})
+        if re.search(r'caballeros|barber', slug(s['nombre'] + ' ' + s['tipo'])): s['ficha']['aviso'] = 'Barbería: no entra en las rutas de captación.'
+        nuevos.append(s)
+    print('CSV: ya estaban en los PDF', enlazados, '· nuevos', len(nuevos))
+    # 2) dueño de cada salón nuevo: mismo municipio que las rutas de un comercial (València: por código postal)
+    puntos = {c: collections.Counter() for c in ORDEN}
+    for s in salones:
+        if s['owner'] in puntos and s.get('comarca'): puntos[s['owner']][s['comarca']] += 1
+    def dueno(s):
+        m = s['_mun']
+        if m == 'valencia':
+            c = cpown.get(s['cp']); return c.most_common(1)[0][0] if c else None
+        c = munown.get(m); return c.most_common(1)[0][0] if c else None
+    for s in nuevos: s['owner'] = dueno(s)
+    esbarb = lambda s: bool(re.search(r'caballeros|barber', slug(s['nombre'] + ' ' + (s.get('tipo') or ''))))
+    extra = {}
+    # 4) el resto de salones de los municipios de cada comercial son suyos (sustitutos); lo demás queda por asignar y se agrupa en zonas
+    for s in nuevos:
+        if s['owner'] is None:
+            m = s['_mun']; c = munown.get(m)
+            if c: s['owner'] = c.most_common(1)[0][0]
+    # 5) rutas: lo que falta hasta 120 salones por comercial sale de sus propios municipios nuevos, agrupados por municipio y cercanos entre sí
+    for c in ORDEN:
+        tiene = len([x for x in salones if x['owner'] == c and x['etiqueta'] == 'prospecto' and not x['id'].startswith('x')])
+        falta = 10**6
+        mios = collections.defaultdict(list)
+        for x in nuevos:
+            if x['owner'] == c and not esbarb(x): mios[x['_mun']].append(x)
+        ordm = sorted(mios, key=lambda m: (-len(munown.get(m, {})) , -len(mios[m])))
+        ids = []
+        for m in ordm:
+            for x in sorted(mios[m], key=lambda x: (x['prio'] != 'B', -(x['resenas'] or 0))):
+                if len(ids) < falta: ids.append(x['id'])
+        extra[c] = ids
+        print(c, 'completa rutas con', len(ids), 'salones del listado general')
+    for s in nuevos + [x for x in salones if x.get('_mun')]:
+        m = s['_mun']
+        if not s.get('barrio'):
+            s['barrio'] = ('CP ' + s['cp']) if (m in GRANDES and s.get('cp')) else (s['municipio'] if m not in GRANDES else 'sin distrito (por localizar)')
+        s['ficha'] = dict(s.get('ficha') or {}, zona=f"{s['comarca']} · {s['barrio']}" if m not in GRANDES else f"{s['municipio']} · {s['barrio']}")
+        if m in GRANDES: s['comarca'] = s['municipio'] if m != 'valencia' else 'València ciudad'
+        s.pop('_mun', None); s.pop('municipio_csv', None)
+    salones.extend(nuevos)
+    return extra
+
 def main():
     salones, rutas_por = [], {}
     for clave, bloques in FUENTES:
@@ -277,20 +385,32 @@ def main():
                 etiqueta='cliente_activo', estado='cliente', ficha={}, cliente={}, geo_ok=False, prio=None, telefono=None, instagram=None, web=None,
                 trabajadores=None, ticket=None, pct_no_rent=None, coste_min=None, valoracion=None, resenas=None, notas='Cliente activo (sin dirección en las listas).', maps=None, tipo=None, servicios=None))
     por_id = {s['id']: s for s in salones}
-    # rutas: 20 por comercial = 4 semanas x 5 días; salen de las rutas de las listas en orden
+    por_id = {s['id']: s for s in salones}
+    # ---------- listado general (CSV) ----------
+    csv_path = sys.argv[4] if len(sys.argv) > 4 else next((os.path.join(PDFS, f) for f in sorted(os.listdir(PDFS)) if f.endswith('.csv') and 'salones' in f), None)
+    extra = integrar_csv(csv_path, salones, por_id) if csv_path else {}
+    por_id = {s['id']: s for s in salones}
+    # ---------- rutas de 6 salones: 20 por comercial = 4 semanas x 5 días ----------
     bloques, rutas = [], []
     for owner, orden in ORDEN.items():
-        dias = [d for pref in orden for d in rutas_por[owner].get(pref, [])]
-        usados = set()
+        seq = []   # salones de las listas en el orden geográfico de los PDF (sin clientes ni salones que ya no son del comercial)
+        for pref in orden:
+            for d in rutas_por[owner].get(pref, []):
+                seq += [i for i in d['ids'] if i in por_id and por_id[i]['owner'] == owner and por_id[i]['etiqueta'] == 'prospecto' and i not in seq]
+        seq += [x['id'] for x in salones if x['owner'] == owner and x['etiqueta'] == 'prospecto' and not x['id'].startswith('x') and x['id'] not in seq and not re.search(r'caballeros|barber', slug(x['nombre']))]
+        seq += extra.get(owner, [])
+        trozos = [seq[i:i + 6] for i in range(0, len(seq), 6)][:20]
+        # los salones de sobra (más de 20 rutas) quedan como suyos pero fuera de ruta: sirven de sustitutos
         for n in range(1, 21):
             sem, dia = (n - 1) // 5 + 1, (n - 1) % 5 + 1
-            if dia == 1:
-                bloques.append(dict(id=f'{owner[0]}-s{sem}', owner=owner, nombre='', orden=sem))
-            d = dias[n - 1] if n <= len(dias) else dict(zona='Por completar', ids=[], banquillo=[])
-            ids = [i for i in d['ids'] if i in por_id and por_id[i]['owner'] == owner and i not in usados]
-            usados.update(ids)
-            ban = [i for i in d['banquillo'] if i in por_id and por_id[i]['owner'] == owner and i not in usados]
-            rutas.append(dict(id=f'{owner[0]}-r{n}', bloque=f'{owner[0]}-s{sem}', owner=owner, dia=dia, zona=d['zona'], ids=ids, banquillo=ban, km_plan=None))
+            if dia == 1: bloques.append(dict(id=f'{owner[0]}-s{sem}', owner=owner, nombre='', orden=sem))
+            ids = trozos[n - 1] if n <= len(trozos) else []
+            muni = []
+            for i in ids:
+                m = por_id[i]['municipio'] or ''
+                if m and m not in muni: muni.append(m)
+            zona = ' · '.join(muni[:3]) + (' …' if len(muni) > 3 else '') if muni else 'Por completar'
+            rutas.append(dict(id=f'{owner[0]}-r{n}', bloque=f'{owner[0]}-s{sem}', owner=owner, dia=dia, zona=zona, ids=ids, banquillo=[], km_plan=None))
     for b in bloques:
         b['nombre'] = ' / '.join(r['zona'] for r in rutas if r['bloque'] == b['id'] and r['zona'] != 'Por completar') or 'Por completar'
     cfg = dict(inicio_ciclo='2026-12-14', semanas_ciclo=4, dias_semana=5, nuevos_dia=6, extras_dia=4, radio_km=10, dieta=15, eur_km=0.26, eur_min=0.85,
@@ -299,7 +419,7 @@ def main():
                          ['prueba_color', 'Prueba de color Tecna']])
     from collections import Counter
     ids = [s['id'] for s in salones]; assert len(ids) == len(set(ids)), [k for k, v in Counter(ids).items() if v > 1][:10]
-    json.dump(dict(config=cfg, bloques=bloques, salones=salones, rutas=rutas, compras=[], ofertas=ofertas), open(SALIDA, 'w', encoding='utf-8'), ensure_ascii=False, indent=1)
+    json.dump(dict(config=cfg, bloques=bloques, salones=salones, rutas=rutas, compras=[], ofertas=ofertas), open(SALIDA, 'w', encoding='utf-8'), ensure_ascii=False, separators=(',', ':'))
     print(len(salones), 'salones;', Counter(s['owner'] for s in salones), '; rutas con salones:', Counter(r['owner'] for r in rutas if r['ids']))
 
 main()
