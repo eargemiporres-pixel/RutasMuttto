@@ -61,7 +61,9 @@
       await Promise.all(TABLAS.map(async t => {
         const filas = [];
         for (let i = 0; ; i += 1000) {
-          const lote = chk(await cliente().from(t).select('*').order('id').range(i, i + 999));
+          const r = await cliente().from(t).select('*').order('id').range(i, i + 999);
+          if (r.error && t === 'tracker') break;   // la tabla del tracker puede no existir todavía: la app abre igualmente
+          const lote = chk(r);
           filas.push(...lote);
           if (lote.length < 1000) break;
         }
