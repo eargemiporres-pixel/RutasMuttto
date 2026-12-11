@@ -351,6 +351,11 @@ def main():
             salones += s
             if owner: rutas_por.setdefault(owner, {})[pref] = r
             print(pref, owner, len(s), 'salones', len(r), 'días')
+    # correcciones de reparto: municipios que pasan de un comercial a otro
+    CAMBIOS = {'mislata': 'emilio'}
+    for s_ in salones:
+        if s_['owner'] and CAMBIOS.get(mun_de_dir(s_['direccion']) or mun_norm((s_['municipio'] or '').split('·')[0])) not in (None, s_['owner']):
+            s_['owner'] = CAMBIOS[mun_de_dir(s_['direccion']) or mun_norm((s_['municipio'] or '').split('·')[0])]
     # duplicados entre listas (mismo nombre y misma calle): se queda el asignado
     def clave(s): return slug(s['nombre'])[:25] + '|' + slug(s['direccion'] or '')[:18]
     vistos, quitar = {}, set()
