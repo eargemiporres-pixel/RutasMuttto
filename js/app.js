@@ -371,12 +371,18 @@
   async function localizar(salones, info) {
     const cambiados = []; let aprox = 0;
     for (const [i, s] of salones.entries()) {
-      if (s.geo_ok) continue;
+      if (s.geo_ok || s.lat != null) continue;
       info(`Localizando ${i + 1} de ${salones.length}…`);
-      const q = (s.direccion || '').replace(/,?\s*(bajo|local|pta|puerta)\b[^,]*/gi, '') + (s.municipio && !L.norm(s.direccion).includes(L.norm(s.municipio)) ? ', ' + s.municipio : '');
-      const res = await fetch('https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=es&q=' + encodeURIComponent(q)).then(r => r.json()).catch(() => []);
-      if (res[0]) { s.lat = +res[0].lat; s.lng = +res[0].lon; s.geo_ok = true; cambiados.push(s); } else aprox++;
-      await new Promise(ok => setTimeout(ok, 1100));
+      const calle = (s.direccion || '').replace(/,?\s*(bajo|local|pta|puerta)\b[^,]*/gi, '');
+      const mun = s.municipio && !L.norm(s.direccion).includes(L.norm(s.municipio)) ? ', ' + s.municipio : '';
+      // 1) dirección completa; 2) código postal + municipio; 3) solo municipio (posición aproximada)
+      const intentos = [calle + mun, [s.cp, (s.municipio || '').split(/[–-]/)[0].trim(), s.provincia].filter(Boolean).join(' '), [(s.municipio || '').split(/[–-]/)[0].trim(), s.provincia].filter(Boolean).join(', ')].filter((q, k, v) => q.trim().length > 2 && v.indexOf(q) === k);
+      for (const [k, q] of intentos.entries()) {
+        const res = await fetch('https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=es&q=' + encodeURIComponent(q)).then(r => r.json()).catch(() => []);
+        await new Promise(ok => setTimeout(ok, 1100));
+        if (res[0]) { s.lat = +res[0].lat; s.lng = +res[0].lon; s.geo_ok = k === 0; if (k) aprox++; cambiados.push(s); break; }
+        if (k === intentos.length - 1) aprox++;
+      }
     }
     if (cambiados.length) await guardar({ salones: cambiados });
     return aprox;
@@ -689,16 +695,18 @@
     irruta: b => { const r = db.rutas.find(x => x.id === b.dataset.r); ui.comercial = r.owner; ui.semana = db.bloques.find(x => x.id === r.bloque).orden; ui.dia = r.dia; ui.vista = 'ruta'; pintar(); },
     adelantar: b => adelantar(b.dataset.id),
     kmrutas: async b => {
-      b.disabled = true; const info = t => $('#kminfo').textContent = t;
+      b.disabled = true; const info = t => $('#kminfo').textContent = t; const saltadas = [];
       try {
         for (const [i, r] of db.rutas.filter(r => r.km_plan == null).entries()) {
           const sl = entradas(r).filter(e => e.activo).map(e => db.byId.get(e.salon_id)).filter(x => x && (x.direccion || x.municipio));
           if (sl.length < 2) continue;
           info(`Ruta ${numRuta(r)} de ${nombreC(r.owner)}…`);
-          const k = await calcularKm(sl, t => info(`Ruta ${numRuta(r)} de ${nombreC(r.owner)} · ${t}`), false);
-          r.km_plan = k.km; await guardar({ rutas: [r] });
+          try {
+            const k = await calcularKm(sl, t => info(`Ruta ${numRuta(r)} de ${nombreC(r.owner)} · ${t}`), false);
+            r.km_plan = k.km; await guardar({ rutas: [r] });
+          } catch (e) { saltadas.push(`${numRuta(r)} de ${nombreC(r.owner)}`); }
         }
-        info('Hecho. Los km previstos ya aparecen en cada ruta.');
+        info('Hecho. Los km previstos ya aparecen en cada ruta.' + (saltadas.length ? ` Sin calcular (faltan direcciones): ruta ${saltadas.join(', ')}.` : ''));
       } catch (e) { info('Se ha parado: ' + e.message + '. Vuelve a pulsar para seguir donde se quedó.'); }
       b.disabled = false;
     },
