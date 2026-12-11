@@ -8,9 +8,11 @@ CRM de calle de los comerciales (Emilio y Jose) y panel de dirección. Responder
 - Pendiente: crear el proyecto Supabase (UE), ejecutar `supabase/schema.sql`, cerrar el alta de usuarios, crear los 3 usuarios (las contraseñas las pone el usuario), asignar roles, rellenar `js/config.js`, cargar `datos-muttto.json`, asignar los salones sin comercial.
 
 ## Datos
-- Solo rutas **cíclicas** de Jose y Emilio (6 días × 8 salones + 4 de banquillo por día). Castellón y Alicante están **en la recámara**: salones sin comercial y sin ruta.
-- `datos-muttto.json` se genera con `python3 tools/pdf_a_datos.py CARPETA_PDF` (necesita `pdftotext`). No se sube.
-- No hay ventas ni compras todavía (`compras: []`); el volcado de facturación queda pendiente.
+- 20 rutas por comercial (`j-r1…j-r20`, `e-r1…e-r20`); hoy solo 12 tienen salones (cíclicas + València sur/norte). Las otras 8 están vacías ("Por completar").
+- Sin asignar: Castellón, Ribera/Safor/Costera y Alicante norte/sur (`owner` vacío). Los clientes que no son de Jose/Emilio tampoco tienen `owner`: solo los ve dirección.
+- `datos-muttto.json` y `clientes.json` (lista de clientes) se quedan fuera del repositorio. Se genera con `python3 tools/pdf_a_datos.py CARPETA_PDF salida.json clientes.json` (necesita `pdftotext`).
+- Migración de base de datos: `supabase/migracion-2-rutas-20.sql` (borra los datos antiguos: solo antes de registrar visitas reales).
+- Pendiente: volcado de facturación y sincronizar el Excel de seguimiento.
 
 ## Normas
 - **El repositorio es público.** Nunca subir salones, ventas, `datos-muttto.json` ni claves `service_role`/`secret`.

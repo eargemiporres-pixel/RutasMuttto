@@ -47,10 +47,13 @@ update profiles set comercial = 'jose'   where nombre = 'correo-de-jose@…';
 Entra con tu usuario de dirección y elige `datos-muttto.json`. La carga solo añade lo que falta: repetirla no borra visitas.
 
 ## Reglas
-- Ciclo de 4 semanas; cada semana es un bloque de zona y cada bloque tiene 6 días. Se cambia en *Ajustes*.
-- Cada día: 6 salones nuevos y hasta 4 extras o clientes.
-- Si un salón se descarta, pide no volver o agenda reunión, sale de la ruta y entra otro cercano.
+- **20 rutas por comercial** (4 semanas × 5 días) que se repiten cada mes. Cada ruta guarda sus salones; en cada ciclo cambian según lo que pasa. Se ajusta en *Ajustes*.
+- **Mis salones de hoy**: tablero con columnas *Por visitar · Visitado · Seguimiento · No atendida · Reunión agendada · Cliente · Descartado*. Se arrastra cada salón (asa ⠿) a su columna y se registran observaciones, oferta y próximo contacto.
+- Cada día: 6 salones nuevos y hasta 4 extras o clientes. El comercial puede añadir salones.
+- Si un salón se descarta, pide no volver o agenda reunión, sale de la ruta y entra otro: primero el banquillo, luego los suyos y, si no hay, un **salón sin asignar a menos de 10 km** de los salones de esa ruta (pasa a ser suyo).
 - Quien no atiende o queda en seguimiento vuelve en el ciclo siguiente. A los 3 seguimientos se avisa.
+- **Km**: dirección calcula los km previstos de cada ruta (*Ajustes → Kilómetros*) y el comercial anota los que ha hecho.
+- Los clientes de cada comercial aparecen en su ruta; el resto de clientes solo los ve dirección.
 - Cada comercial solo ve lo suyo: lo impone la base de datos (`supabase/schema.sql`), no la pantalla.
 
 ## Límites actuales

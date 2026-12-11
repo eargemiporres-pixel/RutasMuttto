@@ -5,3 +5,4 @@ datos*.json
 *.xlsx
 *.csv
 *.pdf
+clientes*.json

@@ -47,3 +47,18 @@ assert.equal(L.ciclo('2027-01-11', cfg).numero, 2);
 const r = L.resumen(db, 'a', '2026-12-14', '2027-01-10', cfg);
 assert.equal(r.visitas, 5); assert.equal(r.altas, 1);
 console.log('Reglas: todo correcto');
+
+// salones por asignar: entran como sustituto solo si quedan a menos de radio_km de los salones de la ruta
+{
+  const c = { ...cfg, radio_km: 10 };
+  const s = (id, extra = {}) => ({ id, owner: 'a', nombre: 'S' + id, municipio: 'M' + id, cp: '4' + id, etiqueta: 'prospecto', estado: 'pendiente', lat: 39.47, lng: -0.37, ...extra });
+  const sal = [...Array.from({ length: 6 }, (_, i) => s('r' + i)), s('cerca', { owner: null, lat: 39.50, lng: -0.37 }), s('lejos', { owner: null, lat: 39.80, lng: -0.37 })];
+  const t = Seed.tablas({ salones: sal, bloques: [{ id: 'b', owner: 'a', orden: 1 }], compras: [],
+    rutas: [{ id: 'q', bloque: 'b', owner: 'a', dia: 1, ids: ['r0', 'r1', 'r2', 'r3', 'r4', 'r5'], banquillo: [] }] }, c, L);
+  const d2 = { ...t, byId: new Map(t.salones.map(x => [x.id, x])) };
+  const cambios = L.registrarVisita(d2, { salon: d2.byId.get('r0'), ruta: d2.rutas[0], resultado: 'X', fecha: '2026-12-14', id: () => 'z' + Math.random(), cfg: c });
+  assert.deepEqual(cambios.nuevos.map(x => x.id), ['cerca']);          // 3,3 km: entra
+  assert.equal(d2.byId.get('cerca').owner, 'a');                       // y pasa a ser de ese comercial
+  assert.equal(d2.byId.get('lejos').owner, null);                      // 36 km: no entra
+}
+console.log('Salones sin asignar: todo correcto');

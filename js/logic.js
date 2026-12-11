@@ -14,6 +14,11 @@
     reunion: 'Reunión agendada', cliente: 'Cliente', descartado: 'Descartado', no_contactar: 'No contactar' };
   const ETIQUETAS = { prospecto: 'Prospecto', cliente_viaje: 'Cliente Viaje del Estilista',
     cliente_activo: 'Cliente activo', cliente_inactivo: 'Cliente inactivo' };
+  /* Tablero de "mis salones de hoy": una columna por resultado de la visita. */
+  const KCOLS = [['porvisitar', 'Por visitar'], ['visitado', 'Visitado'], ['seguimiento', 'Seguimiento'], ['noatendida', 'No atendida'],
+    ['reunion', 'Reunión agendada'], ['cliente', 'Cliente'], ['descartado', 'Descartado']];
+  const KRES = { visitado: 'V', seguimiento: 'S', noatendida: 'N', reunion: 'AG', cliente: 'C', descartado: 'X' };
+  const RESK = { V: 'visitado', S: 'seguimiento', N: 'noatendida', AG: 'reunion', C: 'cliente', X: 'descartado', NC: 'descartado' };
   const SALEN = ['reunion', 'descartado', 'no_contactar'];   // dejan la ruta de captación
   const PRIO = { A: 0, B: 1, C: 2, D: 3, E: 4, F: 5 };
 
@@ -58,21 +63,24 @@
   }
 
   /** Salones nuevos que podrían entrar en una ruta, del más cercano al menos. */
-  function candidatos(db, ruta, n = 1) {
+  function candidatos(db, ruta, n = 1, cfg = {}) {
     const usados = new Set(db.ruta_salones.filter(e => e.tipo !== 'banquillo').map(e => e.salon_id));
-    const byId = db.byId;
+    const byId = db.byId, radio = cfg.radio_km || 10;
     const ref = db.ruta_salones.filter(e => e.ruta_id === ruta.id && e.tipo !== 'banquillo').map(e => byId.get(e.salon_id)).filter(Boolean);
-    const libre = s => s && s.owner === ruta.owner && s.estado === 'pendiente' && s.etiqueta === 'prospecto' && !usados.has(s.id) && !esBarberia(s);
+    const base = s => s && s.estado === 'pendiente' && s.etiqueta === 'prospecto' && !usados.has(s.id) && !esBarberia(s);
+    const libre = s => base(s) && s.owner === ruta.owner;
+    const sinAsignar = s => base(s) && !s.owner;
     const banquillo = db.ruta_salones.filter(e => e.ruta_id === ruta.id && e.tipo === 'banquillo' && e.activo)
       .sort((a, b) => a.orden - b.orden).map(e => byId.get(e.salon_id)).filter(libre);
     const out = banquillo.slice(0, n);
     if (out.length < n && ref.length) {
       const ya = new Set(out.map(s => s.id));
-      db.salones.filter(s => libre(s) && !ya.has(s.id))
+      // 1.º los salones ya asignados a este comercial; 2.º los sin asignar, solo si quedan a menos de radio_km de algún salón de la ruta
+      const cand = db.salones.filter(s => !ya.has(s.id) && (libre(s) || sinAsignar(s)))
         .map(s => [cercania(s, ref), PRIO[s.prio] ?? 9, -(s.resenas || 0), s])
-        .filter(x => x[0] < 40)
-        .sort((a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2])
-        .slice(0, n - out.length).forEach(x => out.push(x[3]));
+        .filter(x => x[3].owner ? x[0] < 40 : x[0] <= radio)
+        .sort((a, b) => (a[3].owner ? 0 : 1) - (b[3].owner ? 0 : 1) || a[0] - b[0] || a[1] - b[1] || a[2] - b[2]);
+      cand.slice(0, n - out.length).forEach(x => out.push(x[3]));
     }
     return out;
   }
@@ -111,7 +119,8 @@
     const activos = () => db.ruta_salones.filter(e => e.ruta_id === ruta.id && e.activo && e.tipo !== 'banquillo');
     const faltan = (cfg.nuevos_dia || 6) - activos().filter(e => e.tipo === 'nuevo').length;
     if (faltan <= 0) return cambios;
-    for (const s of candidatos(db, ruta, faltan)) {
+    for (const s of candidatos(db, ruta, faltan, cfg)) {
+      if (!s.owner) { s.owner = ruta.owner; (cambios.salones ||= []).push(s); }   // entra un salón sin asignar: pasa a ser de este comercial
       const previa = db.ruta_salones.find(e => e.ruta_id === ruta.id && e.salon_id === s.id);
       const orden = Math.max(0, ...activos().map(e => e.orden)) + 1;
       const e = previa || { id: id(), ruta_id: ruta.id, salon_id: s.id, owner: ruta.owner };
@@ -168,6 +177,15 @@
     return v.resultado === 'S' || v.resultado === 'N' ? 'seguimiento' : 'visitado';
   }
 
+  /** Columna del tablero en este ciclo: lo que pasó en la última visita; sin visita, "por visitar" si sigue en la ruta. */
+  function columnaK(db, entrada, desde, hasta) {
+    const s = db.byId.get(entrada.salon_id);
+    if (!s) return null;
+    const v = visitasDe(db, s.id).find(v => v.fecha >= desde && v.fecha <= hasta);
+    if (v) return RESK[v.resultado] || 'visitado';
+    return entrada.activo ? 'porvisitar' : null;
+  }
+
   const visitasDe = (db, sid) => db.visitas.filter(v => v.salon_id === sid)
     .sort((a, b) => (b.fecha + b.creado).localeCompare(a.fecha + a.creado));
 
@@ -203,6 +221,8 @@
     const porResultado = cuenta(visitas, v => v.resultado);
     const vendido = ofertas.filter(o => o.estado === 'vendido' || o.estado === 'realizado');
     const gasto = suma(jornadas, j => (+j.dieta || 0) + (+j.otros || 0) + (+j.km || 0) * (cfg.eur_km || 0));
+    // "conocido": ya era cliente o ya se le había visitado antes (como el Excel de seguimiento)
+    const conocidos = visitas.filter(v => { const sl = db.salones.find(x => x.id === v.salon_id); return (sl && sl.etiqueta !== 'prospecto') || db.visitas.some(w => w.salon_id === v.salon_id && w.fecha < v.fecha); }).length;
     const altas = new Set(visitas.filter(v => v.resultado === 'C').map(v => v.salon_id)).size;
     return {
       visitas: visitas.length, atendidas: visitas.length - (porResultado.N || 0), porResultado,
@@ -214,6 +234,11 @@
       perdido: suma(ofertas.filter(o => o.estado === 'rechazado'), o => o.importe),
       ofertas, compras: suma(compras, c => c.importe), detalleCompras: compras,
       km: suma(jornadas, j => j.km), dietas: suma(jornadas, j => j.dieta), gasto,
+      conocidos, noConocidos: visitas.length - conocidos, campanasPresentadas: ofertas.filter(o => /^campana/.test(o.producto)).length,
+      campanasVendidas: vendido.filter(o => /^campana/.test(o.producto)).length, pedidos: vendido.length,
+      clientesActivos: salones.filter(esCliente).length, abiertas: salones.filter(s => ['seguimiento', 'reunion'].includes(s.estado)).length,
+      porAbrir: salones.filter(s => s.estado === 'pendiente' && s.etiqueta === 'prospecto').length,
+      kmPlan: suma(jornadas, j => (db.rutas.find(r => r.id === j.ruta_id) || {}).km_plan),
       porVisita: visitas.length ? gasto / visitas.length : null, porAlta: altas ? gasto / altas : null
     };
   }
@@ -231,6 +256,6 @@
   }
 
   const api = { RESULTADOS, ESTADOS, ETIQUETAS, ciclo, esCliente, esBarberia, km, cercania, candidatos, registrarVisita,
-    rellenar, anadirARuta, repartirClientes, columna, visitasDe, rachaS, analizarCarta, resumen, enlacesMaps, norm, iso, dia };
+    rellenar, anadirARuta, KCOLS, KRES, RESK, columnaK, repartirClientes, columna, visitasDe, rachaS, analizarCarta, resumen, enlacesMaps, norm, iso, dia };
   if (typeof module !== 'undefined') module.exports = api; else root.L = api;
 })(this);

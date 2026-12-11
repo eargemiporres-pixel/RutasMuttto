@@ -83,3 +83,19 @@ u { display:block; height:100%; background:var(--oro); }
 .texto { max-width:700px; margin:0 auto; } pre { white-space:pre-wrap; font:inherit; background:#fff; border:1px solid var(--linea); border-radius:12px; padding:14px; }
 #toast { position:fixed; left:12px; right:12px; bottom:14px; margin:auto; max-width:520px; background:var(--ink); color:#fff; padding:12px 14px; border-radius:10px; opacity:0; pointer-events:none; transition:opacity .2s; z-index:50; }
 #toast.ver { opacity:1; } #toast.mal { background:var(--mal); color:#fff; }
+
+/* tablero de la ruta (arrastrar y soltar) */
+.kanban { display:flex; gap:10px; overflow-x:auto; padding-bottom:12px; align-items:flex-start; scroll-snap-type:x proximity; }
+.kcol { flex:0 0 min(84vw,300px); background:#efece4; border-radius:12px; padding:8px; scroll-snap-align:start; transition:background .15s; min-height:120px; }
+.kcol h3 { display:block; margin:2px 4px 8px; font-size:13px; text-transform:uppercase; letter-spacing:.03em; color:var(--gris); }
+.kcol h3 small { background:#fff; border-radius:10px; padding:1px 8px; margin-left:4px; }
+.kcol.sobre { background:#e5dcb8; outline:2px dashed var(--acento); }
+.kcol[data-col=cliente] h3 { color:#2f6b3c; } .kcol[data-col=descartado] h3 { color:var(--mal); } .kcol[data-col=reunion] h3 { color:#8a6d1b; }
+.kcard { position:relative; cursor:grab; }
+.kcard.arrastrando { opacity:.35; }
+.kcard .asa { background:none; border:0; font-size:22px; line-height:1; padding:2px 6px; margin:-4px 0 0 -4px; cursor:grab; touch-action:none; color:var(--gris); }
+.fantasma { position:fixed; z-index:50; pointer-events:none; box-shadow:0 10px 28px rgba(0,0,0,.25); transform:rotate(2deg); opacity:.95; margin:0; }
+body.arrastrando-ya { user-select:none; -webkit-user-select:none; }
+.pista { margin:0 0 8px; }
+.resumen h2 { margin:0 0 2px; font-size:19px; }
+@media (min-width:1000px) { .kcol { flex:1 0 205px; } }

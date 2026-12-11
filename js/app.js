@@ -23,14 +23,15 @@
   async function cargar() {
     const raw = await Store.cargar();
     if (!Store.nube && !admin()) {           // en modo prueba imitamos lo que haría la base de datos
-      for (const t of ['bloques', 'salones', 'rutas', 'ruta_salones', 'visitas', 'ofertas', 'jornadas']) raw[t] = raw[t].filter(x => x.owner === yo.comercial);
+      for (const t of ['bloques', 'rutas', 'ruta_salones', 'visitas', 'ofertas', 'jornadas']) raw[t] = raw[t].filter(x => x.owner === yo.comercial);
+      raw.salones = raw.salones.filter(x => x.owner === yo.comercial || (!x.owner && x.etiqueta === 'prospecto'));
       const ids = new Set(raw.salones.map(s => s.id));
       raw.compras = raw.compras.filter(c => ids.has(c.salon_id));
     }
     db = raw;
     db.byId = new Map(db.salones.map(s => [s.id, s]));
     db.ruta_salones = db.ruta_salones.filter(e => db.byId.has(e.salon_id));   // p. ej. un salón reasignado a otro comercial
-    cfg = (db.config[0] || {}).data || { inicio_ciclo: '2026-12-14', semanas_ciclo: 4, nuevos_dia: 6, extras_dia: 4, dieta: 15, eur_km: 0.26, catalogo: [] };
+    cfg = (db.config[0] || {}).data || { inicio_ciclo: '2026-12-14', semanas_ciclo: 4, dias_semana: 5, radio_km: 10, nuevos_dia: 6, extras_dia: 4, dieta: 15, eur_km: 0.26, catalogo: [] };
     indexar();
   }
   let idxCompras;
@@ -84,7 +85,7 @@
       ui.vista = pedida() || (admin() ? 'panel' : 'ruta');
       ui.comercial = admin() ? 'emilio' : yo.comercial;
       const c = L.ciclo(hoy(), cfg);
-      ui.semana = c.semana; ui.dia = Math.min(c.diaSemana, 6);
+      ui.semana = c.semana; ui.dia = Math.min(c.diaSemana, cfg.dias_semana || 5);
       pintar();
     } catch (e) { $('#app').innerHTML = `<div class="centro"><h1>No se ha podido abrir</h1><p>${esc(e.message)}</p></div>`; console.error(e); }
   }
@@ -147,28 +148,81 @@
     const b = bloquesDe(ui.comercial)[ui.semana - 1];
     return b ? db.rutas.find(r => r.bloque === b.id && r.dia === ui.dia) : null;
   }
-  const COLS = [['porvisitar', 'Por visitar'], ['visitado', 'Visitados'], ['seguimiento', 'Seguimiento'], ['avanzado', 'Reunión / cliente'], ['fuera', 'Fuera']];
+  const DIAS = ['', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'];
+  const numRuta = r => { const b = db.bloques.find(x => x.id === r.bloque); return ((b ? b.orden : 1) - 1) * (cfg.dias_semana || 5) + r.dia; };
   function entradas(r) { return db.ruta_salones.filter(e => e.ruta_id === r.id && e.tipo !== 'banquillo').sort((a, b) => a.orden - b.orden); }
 
   function vRuta() {
     const c = L.ciclo(hoy(), cfg), bloques = bloquesDe(ui.comercial), r = rutaActual();
     const dias = bloques[ui.semana - 1] ? db.rutas.filter(x => x.bloque === bloques[ui.semana - 1].id).sort((a, b) => a.dia - b.dia) : [];
+    const esHoy = r && ui.semana === c.semana && r.dia === Math.min(c.diaSemana, cfg.dias_semana || 5);
     let cuerpo = '<p class="vacio">No hay ruta para esta semana.</p>';
     if (r) {
-      const es = entradas(r).map(e => ({ e, col: L.columna(db, e, c.desde, c.hasta) })).filter(x => x.col);
-      es.forEach(x => { if (x.col === 'quitado') x.col = 'fuera'; });
+      const es = entradas(r).map(e => ({ e, col: L.columnaK(db, e, c.desde, c.hasta) })).filter(x => x.col);
       const act = es.filter(x => x.e.activo);
       const nuevos = act.filter(x => x.e.tipo === 'nuevo').length;
-      cuerpo = `<div class="resumen"><div><b>${esc(r.zona)}</b><span>${nuevos}/${cfg.nuevos_dia} nuevos · ${act.length - nuevos}/${cfg.extras_dia} extras y clientes · ${es.filter(x => x.col !== 'porvisitar' && x.col !== 'fuera').length} hechos</span></div>
+      const jor = db.jornadas.find(j => j.id === `${r.owner}-${hoy()}`);
+      cuerpo = `<div class="resumen"><div><h2>${esHoy && !admin() ? 'Mis salones de hoy' : `Ruta ${numRuta(r)}`} · ${esc(r.zona)}</h2><span>${nuevos}/${cfg.nuevos_dia} nuevos · ${act.length - nuevos}/${cfg.extras_dia} extras y clientes · ${es.filter(x => x.col !== 'porvisitar').length} visitados</span>
+        <span>Km previstos: <b>${r.km_plan != null ? nf(r.km_plan, 1) + ' km' : 'sin calcular'}</b> · Km hechos hoy: <b>${jor ? nf(jor.km, 1) + ' km' : '—'}</b></span></div>
         <div class="acciones"><button class="btn pri" data-a="maps">Abrir en Maps</button><button class="btn" data-a="anadir">+ Añadir salón</button><button class="btn" data-a="jornada">Km y dieta</button></div></div>
-        <div class="chips">${COLS.map(([k, t]) => `<button data-a="col" data-k="${k}" class="${ui.col === k ? 'on' : ''}">${t} <b>${es.filter(x => x.col === k).length}</b></button>`).join('')}</div>
-        <div class="tablero">${COLS.map(([k, t]) => `<section class="col ${ui.col === k ? 'on' : ''}"><h3>${t} <small>${es.filter(x => x.col === k).length}</small></h3>${es.filter(x => x.col === k).map(x => tarjeta(x.e, k, c)).join('') || '<p class="vacio">—</p>'}</section>`).join('')}</div>`;
+        <p class="gris pista">Arrastra cada salón (⠿) a su columna para registrar cómo ha ido la visita.</p>
+        <div class="kanban" id="kanban">${L.KCOLS.map(([k, t]) => { const l = es.filter(x => x.col === k); return `<section class="kcol" data-col="${k}"><h3>${t} <small>${l.length}</small></h3><div class="kcuerpo">${l.map(x => tarjeta(x.e, k, c)).join('') || '<p class="vacio">—</p>'}</div></section>`; }).join('')}</div>`;
     }
     $('#main').innerHTML = `<div class="filtros">
       ${admin() ? `<label>Comercial<select data-c="comercial">${comerciales().map(o => `<option value="${o}" ${o === ui.comercial ? 'selected' : ''}>${nombreC(o)}</option>`).join('')}</select></label>` : ''}
       <label>Semana<select data-c="semana">${Array.from({ length: cfg.semanas_ciclo }, (_, i) => `<option value="${i + 1}" ${ui.semana === i + 1 ? 'selected' : ''}>${i + 1}${c.semana === i + 1 ? ' (esta)' : ''} · ${esc(bloques[i]?.nombre || 'libre')}</option>`).join('')}</select></label>
-      <span class="gris">Ciclo ${c.numero}: ${fechaES(c.inicio)} – ${fechaES(c.hasta)}</span></div>
-      ${citas()}<div class="dias">${dias.map(d => `<button data-a="dia" data-d="${d.dia}" class="${ui.dia === d.dia ? 'on' : ''}">Día ${d.dia}</button>`).join('')}</div>${cuerpo}`;
+      <span class="gris">Ciclo ${c.numero}: ${fechaES(c.inicio)} – ${fechaES(c.hasta)} · se repite cada ${cfg.semanas_ciclo} semanas</span></div>
+      ${citas()}<div class="dias">${dias.map(d => `<button data-a="dia" data-d="${d.dia}" class="${ui.dia === d.dia ? 'on' : ''}">${DIAS[d.dia]} · Ruta ${numRuta(d)}</button>`).join('')}</div>${cuerpo}`;
+    activarArrastre();
+  }
+
+  /* Arrastrar y soltar (ratón y dedo) con eventos de puntero. Al soltar en una columna se abre el registro de la visita. */
+  function activarArrastre() {
+    const kb = $('#kanban'); if (!kb) return;
+    let d = null;
+    const columnaBajo = (x, y) => document.elementsFromPoint(x, y).map(el => el.closest && el.closest('.kcol')).find(Boolean);
+    const fin = () => { if (!d) return; d.ghost && d.ghost.remove(); d.card.classList.remove('arrastrando'); kb.querySelectorAll('.sobre').forEach(e => e.classList.remove('sobre')); document.body.classList.remove('arrastrando-ya'); d = null; };
+    kb.onpointerdown = ev => {
+      const card = ev.target.closest('.kcard');
+      if (!card || ev.target.closest('button:not(.asa):not(.nombre),a,select,input,textarea')) return;
+      if (ev.pointerType !== 'mouse' && !ev.target.closest('.asa')) return;        // con el dedo, solo desde el asa para no bloquear el scroll
+      if (ev.pointerType === 'mouse' && ev.button !== 0) return;
+      d = { card, x: ev.clientX, y: ev.clientY, on: false, ghost: null, origen: card.closest('.kcol').dataset.col };
+      try { card.setPointerCapture(ev.pointerId); } catch {}
+    };
+    kb.onpointermove = ev => {
+      if (!d) return;
+      if (!d.on) {
+        if (Math.hypot(ev.clientX - d.x, ev.clientY - d.y) < 6) return;
+        d.on = true;
+        const r = d.card.getBoundingClientRect(), g = d.card.cloneNode(true);
+        g.classList.add('fantasma'); g.style.width = r.width + 'px'; d.dx = ev.clientX - r.left; d.dy = ev.clientY - r.top;
+        document.body.appendChild(g); d.ghost = g; d.card.classList.add('arrastrando'); document.body.classList.add('arrastrando-ya');
+      }
+      ev.preventDefault();
+      d.ghost.style.left = (ev.clientX - d.dx) + 'px'; d.ghost.style.top = (ev.clientY - d.dy) + 'px';
+      const col = columnaBajo(ev.clientX, ev.clientY);
+      kb.querySelectorAll('.sobre').forEach(e => e !== col && e.classList.remove('sobre')); col && col.classList.add('sobre');
+      const kr = kb.getBoundingClientRect();
+      if (ev.clientX < kr.left + 60) kb.scrollLeft -= 18; else if (ev.clientX > kr.right - 60) kb.scrollLeft += 18;
+      if (ev.clientY < 80) window.scrollBy(0, -14); else if (ev.clientY > innerHeight - 80) window.scrollBy(0, 14);
+    };
+    kb.onpointerup = ev => {
+      if (!d) return;
+      const { on, card, origen } = d, col = on ? columnaBajo(ev.clientX, ev.clientY) : null;
+      fin();
+      if (on) {   // tras arrastrar no debe contar como clic (p. ej. en el nombre)
+        const parar = e => { e.stopPropagation(); e.preventDefault(); };
+        document.addEventListener('click', parar, { capture: true, once: true }); setTimeout(() => document.removeEventListener('click', parar, true), 250);
+      }
+      if (on && col && col.dataset.col !== origen) soltar(card.dataset.sid, col.dataset.col);
+    };
+    kb.onpointercancel = fin;
+    kb.ondragstart = e => e.preventDefault();
+  }
+  function soltar(sid, col) {
+    if (col === 'porvisitar') return aviso('Para dejarlo por visitar no hay que hacer nada. Elige el resultado de la visita en otra columna.', true);
+    modalVisita(sid, L.KRES[col]);
   }
 
   /* Salones con fecha de próximo contacto ya cumplida y sin visita posterior. */
@@ -186,24 +240,24 @@
     const s = db.byId.get(e.salon_id), v = L.visitasDe(db, s.id)[0], racha = L.rachaS(db, s.id);
     const etq = L.esCliente(s) ? `<span class="tag cli">${s.etiqueta === 'cliente_viaje' ? 'Viaje del Estilista' : 'Cliente activo'}</span>`
       : `<span class="tag ${e.tipo}">${e.tipo === 'nuevo' ? 'Nuevo' : 'Extra'}</span>`;
-    return `<article class="card">
-      <div class="top">${etq}<span class="tag">${esc(s.prio || '–')}</span>${e.origen === 'sustituto' ? '<span class="tag sus">Sustituto</span>' : ''}${col === 'porvisitar' && v && (v.resultado === 'S' || v.resultado === 'N') ? '<span class="tag seg">Vuelve</span>' : ''}</div>
+    return `<article class="card kcard" data-sid="${esc(s.id)}" data-eid="${esc(e.id)}">
+      <div class="top"><button class="asa" aria-label="Arrastrar" title="Arrastra a otra columna">⠿</button>${etq}<span class="tag">${esc(s.prio || '–')}</span>${e.origen === 'sustituto' ? '<span class="tag sus">Sustituto</span>' : ''}${col === 'porvisitar' && v && (v.resultado === 'S' || v.resultado === 'N') ? '<span class="tag seg">Vuelve</span>' : ''}${!s.owner ? '' : ''}</div>
       <button class="nombre" data-a="ficha" data-id="${esc(s.id)}">${esc(s.nombre)}</button>
       <div class="gris">${esc(s.direccion || s.municipio || 'Sin dirección')}</div>
       ${v ? `<div class="ult">${fechaES(v.fecha)} · ${L.RESULTADOS[v.resultado]?.txt || ''}${v.observaciones ? ': ' + esc(v.observaciones) : ''}</div>` : ''}
       ${v?.proxima ? `<div class="gris">Próximo contacto: ${fechaES(v.proxima)}</div>` : ''}
       ${racha >= 3 ? `<div class="mal">${racha} ciclos en seguimiento sin avanzar: valora descartarlo.</div>` : ''}
       <div class="acciones">
-        ${col === 'fuera' ? '' : `<button class="btn pri" data-a="visita" data-id="${esc(s.id)}">Registrar visita</button>`}
+        <button class="btn pri" data-a="visita" data-id="${esc(s.id)}">${col === 'porvisitar' ? 'Registrar visita' : 'Cambiar resultado'}</button>
         ${s.telefono && /\d/.test(s.telefono) ? `<a class="btn" href="tel:${esc(s.telefono.replace(/[^\d+]/g, ''))}">Llamar</a>` : ''}
         ${e.activo ? `<button class="btn mini" data-a="subir" data-id="${esc(e.id)}" aria-label="Subir">↑</button><button class="btn mini" data-a="bajar" data-id="${esc(e.id)}" aria-label="Bajar">↓</button><button class="btn mini" data-a="quitar" data-id="${esc(e.id)}">Quitar</button>` : ''}
       </div></article>`;
   }
 
-  function modalVisita(sid) {
+  function modalVisita(sid, pre) {
     const s = db.byId.get(sid);
     modal(`<h2>${esc(s.nombre)}</h2><form id="fv">
-      <fieldset class="res"><legend>¿Qué ha pasado?</legend>${Object.entries(L.RESULTADOS).map(([k, r]) => `<label><input type="radio" name="resultado" value="${k}" required><span>${r.txt}</span></label>`).join('')}</fieldset>
+      <fieldset class="res"><legend>¿Qué ha pasado?</legend>${Object.entries(L.RESULTADOS).map(([k, r]) => `<label><input type="radio" name="resultado" value="${k}" ${k === pre ? 'checked' : ''} required><span>${r.txt}</span></label>`).join('')}</fieldset>
       <label>Observaciones<textarea name="obs" rows="3" placeholder="Qué te ha contado, con quién has hablado, objeciones…"></textarea></label>
       <fieldset><legend>¿Le has ofrecido algo?</legend>
         <label>Producto o servicio<select name="producto"><option value="">Nada</option>${cfg.catalogo.map(([k, t]) => `<option value="${k}">${esc(t)}</option>`).join('')}</select></label>
@@ -216,6 +270,11 @@
     f.onsubmit = async ev => {
       ev.preventDefault(); const d = Object.fromEntries(new FormData(f));
       const cambios = L.registrarVisita(db, { salon: s, ruta: ui.vista === 'ruta' && rutaActual() && db.ruta_salones.some(e => e.ruta_id === rutaActual().id && e.salon_id === s.id) ? rutaActual() : null, resultado: d.resultado, observaciones: d.obs.trim(), fecha: d.fecha, proxima: d.proxima, id, cfg });
+      const previa = db.visitas.find(v => v.salon_id === s.id && v.fecha === d.fecha);
+      if (previa) {   // corregir el resultado del mismo día no duplica la visita
+        cambios.visitas[0].id = previa.id; db.visitas = db.visitas.filter(v => v !== previa);
+        if (!['AG', 'X', 'NC'].includes(d.resultado)) for (const e of db.ruta_salones.filter(x => x.salon_id === s.id && !x.activo)) { e.activo = true; cambios.ruta_salones.push(e); }
+      }
       db.visitas.push(...cambios.visitas);
       if (d.producto) {
         const o = { id: id(), salon_id: s.id, owner: s.owner, producto: d.producto, estado: d.estado, importe: +d.importe || 0, fecha: d.fecha, nota: '' };
@@ -248,7 +307,7 @@
 
   function modalAnadir() {
     const r = rutaActual();
-    const cerca = L.candidatos(db, r, 8);
+    const cerca = L.candidatos(db, r, 8, cfg);
     modal(`<h2>Añadir salón al Día ${r.dia}</h2>
       <label>Buscar entre tus salones<input id="bq" placeholder="Nombre, calle o municipio"></label><div id="bres"></div>
       <details><summary>Es un salón que no está en la lista</summary><form id="fn">
@@ -282,7 +341,7 @@
     const base = JSON.parse(localStorage.getItem('muttto-base') || 'null');
     modal(`<h2>Km y dieta</h2><form id="fj">
       <label>Fecha<input type="date" name="fecha" value="${f}" max="${f}" required></label>
-      <label>Kilómetros del día<input name="km" type="number" step="0.1" min="0" value="${j?.km ?? ''}"></label>
+      <p class="gris">Km previstos para esta ruta: <b>${r.km_plan != null ? nf(r.km_plan, 1) + ' km' : 'sin calcular'}</b>. Escribe abajo los que has hecho de verdad.</p><label>Kilómetros que has hecho hoy<input name="km" type="number" step="0.1" min="0" value="${j?.km ?? ''}"></label>
       <div class="acciones"><button type="button" class="btn" id="calc">Calcular por carretera</button><button type="button" class="btn" id="base">${base ? 'Cambiar punto de salida' : 'Salgo desde aquí'}</button></div>
       <p class="gris" id="calcinfo">${base ? 'Incluye ida y vuelta desde tu punto de salida.' : 'Sin punto de salida solo se cuenta el recorrido entre salones.'} Si Google Maps te marca otra cifra, escríbela encima.</p>
       <div class="dos"><label>Comidas<input name="comidas" type="number" min="0" max="4" value="${j?.comidas ?? 1}"></label><label>Dieta (€)<input name="dieta" type="number" step="0.01" min="0" value="${j?.dieta ?? cfg.dieta}"></label></div>
@@ -305,9 +364,8 @@
     };
   }
   /* Direcciones con OpenStreetMap (1 consulta por segundo) y ruta con OSRM. Las coordenadas quedan guardadas. */
-  async function calcularKm(salones, info) {
-    const cambiados = [];
-    let aprox = 0;
+  async function localizar(salones, info) {
+    const cambiados = []; let aprox = 0;
     for (const [i, s] of salones.entries()) {
       if (s.geo_ok) continue;
       info(`Localizando ${i + 1} de ${salones.length}…`);
@@ -317,7 +375,11 @@
       await new Promise(ok => setTimeout(ok, 1100));
     }
     if (cambiados.length) await guardar({ salones: cambiados });
-    const base = JSON.parse(localStorage.getItem('muttto-base') || 'null');
+    return aprox;
+  }
+  async function calcularKm(salones, info, conBase = true) {
+    const aprox = await localizar(salones, info);
+    const base = conBase ? JSON.parse(localStorage.getItem('muttto-base') || 'null') : null;
     const pts = salones.filter(s => s.lat != null);
     if (base) { pts.unshift(base); pts.push(base); }
     if (pts.length < 2) throw new Error('no hay suficientes direcciones localizadas');
@@ -355,7 +417,7 @@
     </div><div id="lista"></div>`;
     const lista = () => {
       const q = L.norm(ui.q.trim());
-      const res = db.salones.filter(s => (!ui.fEtq || s.etiqueta === ui.fEtq) && (!ui.fEst || s.estado === ui.fEst) && (!ui.fOwn || (ui.fOwn === '-' ? !s.owner : s.owner === ui.fOwn)) &&
+      const res = db.salones.filter(s => (admin() || s.owner === yo.comercial) && (!ui.fEtq || s.etiqueta === ui.fEtq) && (!ui.fEst || s.estado === ui.fEst) && (!ui.fOwn || (ui.fOwn === '-' ? !s.owner : s.owner === ui.fOwn)) &&
         (!q || L.norm(`${s.nombre} ${s.direccion} ${s.municipio} ${s.telefono}`).includes(q)))
         .sort((a, b) => (a.prio || 'Z').localeCompare(b.prio || 'Z') || a.nombre.localeCompare(b.nombre));
       const ver = res.slice(0, ui.pag * 60);
@@ -370,7 +432,7 @@
   function vClientes() {
     const ofertasPor = porSalon(db.ofertas);
     const desde3 = L.iso(L.dia(hoy()) - 92).slice(0, 7);
-    let cli = db.salones.filter(s => s.etiqueta !== 'prospecto' || (ofertasPor.get(s.id) || []).some(o => o.estado === 'vendido'))
+    let cli = db.salones.filter(s => (admin() || s.owner === yo.comercial) && (s.etiqueta !== 'prospecto') || (ofertasPor.get(s.id) || []).some(o => o.estado === 'vendido'))
       .map(s => { const cs = idxCompras.get(s.id) || []; return { s, g: productosDe(s, ofertasPor), total: cs.reduce((t, c) => t + +c.importe, 0), ult3: cs.filter(c => c.mes >= desde3).reduce((t, c) => t + +c.importe, 0), ult: cs.reduce((m, c) => c.mes > m ? c.mes : m, '') }; });
     if (ui.cprod) cli = cli.filter(x => x.g.has(ui.cprod));
     cli.sort((a, b) => b.ult3 - a.ult3 || b.total - a.total || a.s.nombre.localeCompare(b.s.nombre));
@@ -502,15 +564,17 @@
     for (const c of T.detalleCompras) lineas[c.linea] = (lineas[c.linea] || 0) + +c.importe;
     const ciclo = L.ciclo(hoy(), cfg);
     const rutas = db.rutas.map(r => {
-      const b = db.bloques.find(x => x.id === r.bloque), es = entradas(r).map(e => L.columna(db, e, ciclo.desde, ciclo.hasta));
-      const n = k => es.filter(x => x === k).length, total = es.filter(x => x && x !== 'quitado' && x !== 'fuera').length, hechos = total - n('porvisitar');
-      return { r, b, total, hechos, seg: n('seguimiento'), av: n('avanzado'), fuera: n('fuera'), pct: total ? hechos / total : 0 };
+      const b = db.bloques.find(x => x.id === r.bloque), es = entradas(r).map(e => L.columnaK(db, e, ciclo.desde, ciclo.hasta));
+      const n = k => es.filter(x => x === k).length, total = es.filter(Boolean).length, hechos = total - n('porvisitar');
+      return { r, b, total, hechos, seg: n('seguimiento') + n('noatendida'), av: n('reunion') + n('cliente'), fuera: n('descartado'), pct: total ? hechos / total : 0 };
     }).sort((a, b) => a.b.orden - b.b.orden || a.r.owner.localeCompare(b.r.owner) || a.r.dia - b.r.dia);
     const limite = L.iso(L.dia(hoy()) - 92).slice(0, 7);
     const dormidos = db.salones.filter(s => s.etiqueta !== 'prospecto').map(s => ({ s, ult: (idxCompras.get(s.id) || []).reduce((m, c) => c.mes > m ? c.mes : m, '') })).filter(x => x.ult && x.ult < limite);
     $('#main').innerHTML = `<div class="filtros"><label>Periodo<select data-c="periodo">${[['semana', 'Esta semana'], ['ciclo', 'Este ciclo'], ['mes', 'Este mes'], ['año', 'Este año'], ['todo', 'Todo']].map(([k, t]) => `<option value="${k}" ${ui.periodo === k ? 'selected' : ''}>${t}</option>`).join('')}</select></label><span class="gris">${ui.periodo === 'todo' ? '' : (ui.periodo === 'ciclo' && L.ciclo(hoy(), cfg).numero === 1 ? 'Hasta el ' : fechaES(desde) + ' – ') + fechaES(hasta)}</span></div>
       <div class="kpis"><div><span>Visitas</span><b>${nf(T.visitas)}</b></div><div><span>Reuniones agendadas</span><b>${nf(T.reuniones)}</b></div><div><span>Clientes nuevos</span><b>${nf(T.altas)}</b></div><div><span>Vendido (CRM)</span><b>${eur(T.vendido)}</b></div><div><span>Pendiente de respuesta</span><b>${eur(T.pendiente)}</b></div><div><span>Gasto de calle</span><b>${eur(T.gasto)}</b></div></div>
-      <section><h3>Actividad por comercial</h3>${tabla([['Visitas', r => r.visitas], ['Atendidas', r => r.atendidas], ['No atendidas', r => r.porResultado.N || 0], ['En seguimiento', r => r.porResultado.S || 0], ['Reuniones agendadas', r => r.reuniones], ['Clientes nuevos', r => r.altas], ['Descartados', r => r.porResultado.X || 0], ['No contactar', r => r.porResultado.NC || 0]])}</section>
+      <section><h3>Actividad por comercial</h3>${tabla([['Visitas realizadas', r => r.visitas], ['· salones conocidos', r => r.conocidos], ['· salones no conocidos', r => r.noConocidos], ['Atendidas', r => r.atendidas], ['No atendidas', r => r.porResultado.N || 0], ['En seguimiento', r => r.porResultado.S || 0], ['Reuniones agendadas', r => r.reuniones], ['Primer pedido / clientes nuevos', r => r.altas], ['Campañas presentadas', r => r.campanasPresentadas], ['Campañas vendidas', r => r.campanasVendidas], ['Descartados', r => r.porResultado.X || 0], ['No contactar', r => r.porResultado.NC || 0]])}</section>
+      <section><h3>Oportunidades (hoy)</h3>${tabla([['Abiertas (seguimiento y reunión)', r => r.abiertas], ['Por abrir (sin visitar)', r => r.porAbrir], ['Clientes activos', r => r.clientesActivos]])}</section>
+      <section><h3>Kilómetros</h3>${tabla([['Km previstos de las rutas hechas', r => r.kmPlan, v => nf(v, 1)], ['Km hechos (marcados por el comercial)', r => r.km, v => nf(v, 1)], ['Diferencia', r => r.km - r.kmPlan, v => nf(v, 1)]])}</section>
       <section><h3>Estado de las oportunidades (hoy)</h3>${tabla(Object.entries(L.ESTADOS).map(([k, t]) => [t, r => r.estados[k] || 0]))}</section>
       <p class="gris">El total empresa incluye los salones todavía sin comercial.</p><section><h3>Dinero</h3>${tabla([['Ofrecido', r => r.ofrecido, eur], ['Vendido', r => r.vendido, eur], ['Pendiente', r => r.pendiente, eur], ['No conseguido', r => r.perdido, eur], ['Compras de los meses del periodo (sin IVA)', r => r.compras, eur], ['Km', r => r.km, v => nf(v, 1)], ['Dietas', r => r.dietas, eur], ['Gasto total (dietas, tickets y km)', r => r.gasto, eur], ['Gasto por visita', r => r.porVisita, eur], ['Gasto por cliente nuevo', r => r.porAlta, eur]])}</section>
       <section><h3>Por producto o servicio</h3>${Object.keys(prod).length ? `<div class="scroll"><table><thead><tr><th>Producto</th><th class="n">Veces</th><th class="n">Ofrecido</th><th class="n">Vendido</th><th class="n">Pendiente</th><th class="n">No conseguido</th></tr></thead><tbody>${Object.entries(prod).sort((a, b) => b[1].of - a[1].of).map(([k, p]) => `<tr><th>${esc(cfg.catalogo.find(x => x[0] === k)?.[1] || k)}</th><td class="n">${p.n}</td><td class="n">${eur(p.of)}</td><td class="n">${eur(p.ve)}</td><td class="n">${eur(p.pe)}</td><td class="n">${eur(p.no)}</td></tr>`).join('')}</tbody></table></div>` : '<p class="vacio">Aún no hay ofertas registradas en este periodo.</p>'}</section>
@@ -525,9 +589,12 @@
     const campo = (k, t, tipo = 'number') => `<label>${t}<input name="${k}" type="${tipo}" step="any" value="${esc(cfg[k])}" required></label>`;
     $('#main').innerHTML = `<section><h3>Reglas de ruta</h3><form id="fcfg"><div class="dos">${campo('inicio_ciclo', 'Primer lunes del ciclo', 'date')}${campo('semanas_ciclo', 'Semanas por ciclo')}</div>
         <div class="dos">${campo('nuevos_dia', 'Salones nuevos al día')}${campo('extras_dia', 'Máximo de extras y clientes')}</div>
+        <div class="dos">${campo('dias_semana', 'Días de ruta por semana')}${campo('radio_km', 'Radio para salones sin asignar (km)')}</div>
         <div class="dos">${campo('dieta', 'Dieta por comida (€)')}${campo('eur_km', 'Coste por km (€)')}</div><div class="dos">${campo('eur_min', 'Precio mínimo por minuto de servicio (€)')}<span></span></div><button class="btn pri">Guardar</button></form></section>
       <section><h3>Orden de los bloques en el ciclo</h3>${comerciales().map(c => `<p><b>${nombreC(c)}</b></p>${bloquesDe(c).map(b => `<div class="fila"><div>Semana ${b.orden} · ${esc(b.nombre)}</div>${b.orden > 1 ? `<button class="btn mini" data-a="adelantar" data-id="${esc(b.id)}">↑</button>` : ''}</div>`).join('')}`).join('')}</section>
-      <section><h3>Salones sin comercial (${sin})</h3><p class="gris">Es la recámara (p. ej. Castellón y Alicante) y clientes sin dirección. No están en ninguna ruta hasta que los asignes desde su ficha.</p><button class="btn" data-a="sinasignar">Ver y asignar</button></section>
+      <section><h3>Salones sin comercial (${sin})</h3><p class="gris">Son los salones por asignar (Castellón, Alicante, Ribera…) y los clientes que solo ve dirección. Un salón por asignar entra solo en una ruta si queda a menos de ${cfg.radio_km || 10} km de sus salones.</p><button class="btn" data-a="sinasignar">Ver y asignar</button></section>
+      <section><h3>Kilómetros y ubicación</h3><p class="gris">Localiza los salones con OpenStreetMap y calcula los km por carretera de cada ruta (unos 1,1 s por salón; se puede dejar a medias y seguir). Los salones sin asignar se localizan para aplicar la regla de los ${cfg.radio_km || 10} km.</p>
+        <div class="acciones"><button class="btn" data-a="kmrutas">Calcular km de todas las rutas</button><button class="btn" data-a="localizarlibres">Localizar salones sin asignar</button></div><p class="gris" id="kminfo"></p></section>
       <section><h3>Copia de seguridad</h3><button class="btn" data-a="exportar">Descargar todo (JSON)</button></section>`;
     $('#fcfg').onsubmit = async ev => {
       ev.preventDefault();
@@ -575,6 +642,26 @@
     repartir,
     irruta: b => { const r = db.rutas.find(x => x.id === b.dataset.r); ui.comercial = r.owner; ui.semana = db.bloques.find(x => x.id === r.bloque).orden; ui.dia = r.dia; ui.vista = 'ruta'; pintar(); },
     adelantar: b => adelantar(b.dataset.id),
+    kmrutas: async b => {
+      b.disabled = true; const info = t => $('#kminfo').textContent = t;
+      try {
+        for (const [i, r] of db.rutas.filter(r => r.km_plan == null).entries()) {
+          const sl = entradas(r).filter(e => e.activo).map(e => db.byId.get(e.salon_id)).filter(x => x && (x.direccion || x.municipio));
+          if (sl.length < 2) continue;
+          info(`Ruta ${numRuta(r)} de ${nombreC(r.owner)}…`);
+          const k = await calcularKm(sl, t => info(`Ruta ${numRuta(r)} de ${nombreC(r.owner)} · ${t}`), false);
+          r.km_plan = k.km; await guardar({ rutas: [r] });
+        }
+        info('Hecho. Los km previstos ya aparecen en cada ruta.');
+      } catch (e) { info('Se ha parado: ' + e.message + '. Vuelve a pulsar para seguir donde se quedó.'); }
+      b.disabled = false;
+    },
+    localizarlibres: async b => {
+      b.disabled = true; const info = t => $('#kminfo').textContent = t;
+      try { const n = await localizar(db.salones.filter(x => !x.owner && x.etiqueta === 'prospecto'), info); info(`Hecho.${n ? ' ' + n + ' direcciones no se encontraron.' : ''}`); }
+      catch (e) { info('Se ha parado: ' + e.message); }
+      b.disabled = false;
+    },
     sinasignar: () => { ui.vista = 'salones'; ui.fOwn = '-'; ui.q = ui.fEtq = ui.fEst = ''; pintar(); },
     exportar
   };

@@ -19,6 +19,7 @@ await db.exec(`update profiles set rol = 'admin' where nombre = 'admin@x.es';
   update profiles set comercial = 'jose' where nombre = 'jose@x.es';
   insert into config values (1, '{}');
   insert into salones (id, owner, nombre) values ('se', 'emilio', 'E'), ('sj', 'jose', 'J'), ('s0', null, 'sin');
+  insert into salones (id, owner, nombre, etiqueta) values ('cl0', null, 'cliente solo direccion', 'cliente_activo');
   insert into compras values ('ce', 'se', '2026-01', 'x', 1), ('cj', 'sj', '2026-01', 'x', 2);
   insert into visitas (id, salon_id, owner, fecha, resultado) values ('vj', 'sj', 'jose', '2026-01-01', 'V');
   insert into ruta_salones (id, ruta_id, salon_id, owner) values ('rj', 'r', 'sj', 'jose');`);
@@ -30,12 +31,12 @@ const como = async (quien, q) => {
 const ids = async (quien, tabla) => (await como(quien, `select id from ${tabla} order by id`)).rows.map(r => r.id);
 const prohibido = (quien, q) => assert.rejects(como(quien, q), /row-level security|permission denied/, `${quien}: ${q}`);
 
-assert.deepEqual(await ids('emilio', 'salones'), ['se']);
-assert.deepEqual(await ids('jose', 'salones'), ['sj']);
+assert.deepEqual(await ids('emilio', 'salones'), ['s0', 'se']);   // + los salones por asignar; los clientes sin comercial no
+assert.deepEqual(await ids('jose', 'salones'), ['s0', 'sj']);
 assert.deepEqual(await ids('emilio', 'compras'), ['ce']);
 assert.deepEqual(await ids('emilio', 'visitas'), []);
 assert.deepEqual(await ids('emilio', 'ruta_salones'), []);
-assert.deepEqual(await ids('admin', 'salones'), ['s0', 'se', 'sj']);
+assert.deepEqual(await ids('admin', 'salones'), ['cl0', 's0', 'se', 'sj']);
 assert.deepEqual(await ids('nuevo', 'salones'), []);
 assert.deepEqual(await ids('nuevo', 'config'), []);
 assert.deepEqual(await ids('emilio', 'profiles'), [U.emilio]);
@@ -60,4 +61,9 @@ await como('emilio', `update salones set estado = 'seguimiento' where id = 'se'`
 await como('emilio', `insert into ruta_salones (id, ruta_id, salon_id, owner) values ('re', 'r', 'se', 'emilio')`);
 await como('emilio', `insert into jornadas (id, owner, fecha) values ('j1', 'emilio', '2026-01-01')`);
 assert.deepEqual(await ids('jose', 'jornadas'), []);
+// salones por asignar: se pueden reclamar para uno mismo, no para otro ni los clientes de dirección
+assert.equal((await como('emilio', `update salones set owner = 'emilio' where id = 'cl0'`)).affectedRows, 0);
+await prohibido('emilio', `update salones set owner = 'jose' where id = 's0'`);
+assert.equal((await como('emilio', `update salones set owner = 'emilio' where id = 's0'`)).affectedRows, 1);
+assert.deepEqual(await ids('jose', 'salones'), ['sj']);   // ya no está libre
 console.log('Permisos: todo correcto');

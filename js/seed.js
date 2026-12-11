@@ -4,7 +4,7 @@
   function tablas(seed, cfg, L) {
     const salones = seed.salones.map(s => Object.fromEntries(SALON.map(k => [k, s[k] ?? (k === 'ficha' || k === 'cliente' ? {} : k === 'geo_ok' ? false : null)])));
     const byId = new Map(salones.map(s => [s.id, s]));
-    const rutas = seed.rutas.map(r => ({ id: r.id, bloque: r.bloque, owner: r.owner, dia: r.dia, zona: r.zona }));
+    const rutas = seed.rutas.map(r => ({ id: r.id, bloque: r.bloque, owner: r.owner, dia: r.dia, zona: r.zona, km_plan: r.km_plan ?? null }));
     const ruta_salones = [], usado = new Set();
     for (const r of seed.rutas) {
       let nuevos = 0;
@@ -22,7 +22,7 @@
       ruta_salones.push({ id: `${r.id}-b-${sid}`, ruta_id: r.id, salon_id: sid, owner: r.owner, orden: i + 1, tipo: 'banquillo', activo: true, origen: 'pdf' });
     });
     const compras = seed.compras.map(c => ({ ...c }));
-    const db = { config: [{ id: 1, data: cfg }], bloques: seed.bloques, salones, rutas, ruta_salones, compras, visitas: [], ofertas: [], jornadas: [] };
+    const db = { config: [{ id: 1, data: cfg }], bloques: seed.bloques, salones, rutas, ruta_salones, compras, visitas: [], ofertas: (seed.ofertas || []).map(o => ({ ...o })), jornadas: [] };
     // días con menos salones nuevos que el bloque (p. ej. porque uno ya es cliente): se completan
     const vista = { ...db, byId };
     let n = 0;

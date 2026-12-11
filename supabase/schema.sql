@@ -16,7 +16,8 @@ create table if not exists salones (
   lat double precision, lng double precision, etiqueta text not null default 'prospecto', estado text not null default 'pendiente',
   ficha jsonb not null default '{}', cliente jsonb not null default '{}', notas text, geo_ok boolean not null default false
 );
-create table if not exists rutas (id text primary key, bloque text, owner text not null, dia int, zona text);
+create table if not exists rutas (id text primary key, bloque text, owner text not null, dia int, zona text, km_plan numeric);
+alter table rutas add column if not exists km_plan numeric;
 create table if not exists ruta_salones (
   id text primary key, ruta_id text not null, salon_id text not null, owner text not null,
   orden int, tipo text, activo boolean not null default true, origen text
@@ -81,6 +82,11 @@ begin
     execute format('create policy editar_mio on %1$I for update to authenticated using (owner = mi_comercial()) with check (owner = mi_comercial() and exists (select 1 from salones s where s.id = %1$I.salon_id and s.owner = mi_comercial()))', t);
   end loop;
 end $$;
+
+-- Salones por asignar (sin comercial y aún no visitados): cualquier comercial los ve y puede reclamarlos al entrar en su ruta.
+-- Los clientes sin comercial NO se ven: solo los lee dirección.
+create policy leer_libres on salones for select to authenticated using (owner is null and etiqueta = 'prospecto' and mi_comercial() is not null);
+create policy reclamar_libre on salones for update to authenticated using (owner is null and etiqueta = 'prospecto' and mi_comercial() is not null) with check (owner = mi_comercial());
 
 create policy compras_mias on compras for select to authenticated
   using (exists (select 1 from salones s where s.id = compras.salon_id and s.owner = mi_comercial()));
