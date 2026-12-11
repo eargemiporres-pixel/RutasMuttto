@@ -527,7 +527,7 @@
         <div class="dos">${campo('nuevos_dia', 'Salones nuevos al día')}${campo('extras_dia', 'Máximo de extras y clientes')}</div>
         <div class="dos">${campo('dieta', 'Dieta por comida (€)')}${campo('eur_km', 'Coste por km (€)')}</div><div class="dos">${campo('eur_min', 'Precio mínimo por minuto de servicio (€)')}<span></span></div><button class="btn pri">Guardar</button></form></section>
       <section><h3>Orden de los bloques en el ciclo</h3>${comerciales().map(c => `<p><b>${nombreC(c)}</b></p>${bloquesDe(c).map(b => `<div class="fila"><div>Semana ${b.orden} · ${esc(b.nombre)}</div>${b.orden > 1 ? `<button class="btn mini" data-a="adelantar" data-id="${esc(b.id)}">↑</button>` : ''}</div>`).join('')}`).join('')}</section>
-      <section><h3>Salones sin comercial (${sin})</h3><p class="gris">Son sobre todo clientes sin dirección en el listado. Asígnalos desde su ficha.</p><button class="btn" data-a="sinasignar">Ver y asignar</button></section>
+      <section><h3>Salones sin comercial (${sin})</h3><p class="gris">Es la recámara (p. ej. Castellón y Alicante) y clientes sin dirección. No están en ninguna ruta hasta que los asignes desde su ficha.</p><button class="btn" data-a="sinasignar">Ver y asignar</button></section>
       <section><h3>Copia de seguridad</h3><button class="btn" data-a="exportar">Descargar todo (JSON)</button></section>`;
     $('#fcfg').onsubmit = async ev => {
       ev.preventDefault();
