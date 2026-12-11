@@ -31,6 +31,8 @@ create table if not exists ofertas (
   estado text not null, importe numeric not null default 0, fecha date not null, nota text
 );
 create table if not exists compras (id text primary key, salon_id text not null, mes text not null, linea text, importe numeric not null);
+-- Resumen diario que los comerciales apuntan en el tracker (Google Sheet): solo cifras, sin salones. Lo ve y lo carga dirección.
+create table if not exists tracker (id text primary key, owner text not null, fecha date not null, datos jsonb not null default '{}', actualizado text);
 create table if not exists jornadas (
   id text primary key, owner text not null, fecha date not null, ruta_id text,
   km numeric default 0, comidas numeric default 0, dieta numeric default 0, otros numeric default 0, nota text
@@ -55,7 +57,7 @@ create trigger alta_perfil after insert on auth.users for each row execute funct
 do $$
 declare t text; p record;
 begin
-  foreach t in array array['profiles','config','bloques','salones','rutas','ruta_salones','visitas','ofertas','compras','jornadas'] loop
+  foreach t in array array['profiles','config','bloques','salones','rutas','ruta_salones','visitas','ofertas','compras','jornadas','tracker'] loop
     execute format('alter table %I enable row level security', t);
     for p in select policyname from pg_policies where schemaname = 'public' and tablename = t loop
       execute format('drop policy %I on %I', p.policyname, t);

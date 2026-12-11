@@ -2,7 +2,7 @@
    - nube: Supabase; los permisos los impone la base de datos.
    - prueba: IndexedDB de este dispositivo (sin separación real entre personas). */
 (function () {
-  const TABLAS = ['config', 'bloques', 'salones', 'rutas', 'ruta_salones', 'visitas', 'ofertas', 'compras', 'jornadas'];
+  const TABLAS = ['config', 'bloques', 'salones', 'rutas', 'ruta_salones', 'visitas', 'ofertas', 'compras', 'jornadas', 'tracker'];
   const cfg = window.MUTTTO_CONFIG || {};
   const nube = !!(cfg.supabaseUrl && cfg.supabaseAnonKey);
 
@@ -10,8 +10,8 @@
   const idb = {
     open() {
       return new Promise((ok, ko) => {
-        const r = indexedDB.open('muttto-crm', 1);
-        r.onupgradeneeded = () => TABLAS.forEach(t => r.result.createObjectStore(t, { keyPath: 'id' }));
+        const r = indexedDB.open('muttto-crm', 2);
+        r.onupgradeneeded = () => TABLAS.forEach(t => { if (!r.result.objectStoreNames.contains(t)) r.result.createObjectStore(t, { keyPath: 'id' }); });
         r.onsuccess = () => ok(r.result); r.onerror = () => ko(r.error);
       });
     },
@@ -36,7 +36,7 @@
     async guardar(tabla, filas) { await idb.tx(tabla, 'readwrite', s => { filas.forEach(f => s.put(f)); }); },
     async importar(db, progreso) {
       for (const t of TABLAS) {
-        await idb.tx(t, 'readwrite', s => { s.clear(); db[t].forEach(f => s.put(f)); });
+        await idb.tx(t, 'readwrite', s => { s.clear(); (db[t] || []).forEach(f => s.put(f)); });
         progreso && progreso(t);
       }
     }
@@ -75,7 +75,7 @@
     /* La importación inicial NO pisa el trabajo ya registrado: solo añade lo que falta. */
     async importar(db, progreso) {
       for (const t of TABLAS) {
-        const filas = db[t];
+        const filas = db[t] || [];
         for (let i = 0; i < filas.length; i += 500) {
           chk(await cliente().from(t).upsert(filas.slice(i, i + 500), { onConflict: 'id', ignoreDuplicates: true }));
           progreso && progreso(`${t}: ${Math.min(i + 500, filas.length)} de ${filas.length}`);

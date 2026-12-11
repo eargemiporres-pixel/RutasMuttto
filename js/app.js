@@ -28,6 +28,7 @@
       const ids = new Set(raw.salones.map(s => s.id));
       raw.compras = raw.compras.filter(c => ids.has(c.salon_id));
     }
+    raw.tracker ||= []; if (!admin()) raw.tracker = [];
     db = raw;
     db.byId = new Map(db.salones.map(s => [s.id, s]));
     db.ruta_salones = db.ruta_salones.filter(e => db.byId.has(e.salon_id));   // p. ej. un salón reasignado a otro comercial
@@ -41,7 +42,7 @@
   }
   async function guardar(cambios) {
     try {
-      for (const t of ['salones', 'rutas', 'ruta_salones', 'visitas', 'ofertas', 'jornadas', 'bloques', 'config']) {
+      for (const t of ['salones', 'rutas', 'ruta_salones', 'visitas', 'ofertas', 'jornadas', 'bloques', 'config', 'tracker']) {
         const filas = cambios[t];
         if (filas && filas.length) await Store.guardar(t, [...new Set(filas)]);
       }
@@ -565,6 +566,17 @@
     const max = Math.max(1, ...pares.map(p => p[1]));
     return pares.map(([t, v]) => `<div class="barra"><span>${esc(t)}</span><i><u style="width:${(v / max) * 100}%"></u></i><b>${fmt(v)}</b></div>`).join('') || '<p class="vacio">Sin datos en este periodo.</p>';
   }
+  const TRK = [['vc', 'Visitas realizadas · conocidos'], ['vn', 'Visitas realizadas · no conocidos'], ['ac', 'Atendidas (+5 min) · conocidos'], ['an', 'Atendidas (+5 min) · no conocidos'], ['rac', 'Reuniones agendadas · conocidos'], ['ran', 'Reuniones agendadas · no conocidos'], ['rrc', 'Reuniones realizadas · conocidos'], ['rrn', 'Reuniones realizadas · no conocidos'], ['pa', 'Pruebas agendadas'], ['pr', 'Pruebas realizadas'], ['pp', 'Primer pedido'], ['ci', 'Cierres / arranques de proyecto'], ['cp', 'Campañas presentadas'], ['cv', 'Campañas vendidas'], ['ca', 'Clientes activos'], ['pe', 'Pedidos tramitados'], ['im', 'Importe pedidos (€)'], ['de', 'Devoluciones']];
+  function trackerTabla(desde, hasta) {
+    const filas = (db.tracker || []).filter(t => t.fecha >= desde && t.fecha <= hasta), cs = comerciales();
+    if (!filas.length) return '<p class="vacio">Sin datos del tracker en este periodo. Cárgalos en Ajustes → «Actualizar el tracker».</p>';
+    const suma = (c, k) => filas.filter(t => !c || t.owner === c).reduce((a, t) => a + (+(t.datos || {})[k] || 0), 0);
+    const ult = filas.map(t => t.actualizado || '').sort().pop();
+    return `<div class="scroll"><table><thead><tr><th></th>${cs.map(c => `<th class="n">${nombreC(c)}</th>`).join('')}<th class="n">Total</th></tr></thead><tbody>
+      <tr><th>Visitas realizadas (total)</th>${[...cs, null].map(c => `<td class="n"><b>${nf(suma(c, 'vc') + suma(c, 'vn'))}</b></td>`).join('')}</tr>
+      ${TRK.map(([k, t]) => `<tr><th>${t}</th>${[...cs, null].map(c => `<td class="n">${k === 'im' ? eur(suma(c, k)) : nf(suma(c, k))}</td>`).join('')}</tr>`).join('')}</tbody></table></div>
+      <p class="gris">${filas.length} días registrados en el tracker${ult ? ' · última actualización ' + esc(ult) : ''}. Son cifras diarias: no dicen qué salones se visitaron. «Clientes activos» se suma día a día, así que mira mejor el último día.</p>`;
+  }
   function vPanel() {
     const [desde, hasta] = rango(), cs = comerciales();
     const R = cs.map(c => ({ c, r: L.resumen(db, c, desde, hasta, cfg) })), T = L.resumen(db, null, desde, hasta, cfg);
@@ -583,6 +595,7 @@
     const dormidos = db.salones.filter(s => s.etiqueta !== 'prospecto').map(s => ({ s, ult: (idxCompras.get(s.id) || []).reduce((m, c) => c.mes > m ? c.mes : m, '') })).filter(x => x.ult && x.ult < limite);
     $('#main').innerHTML = `<div class="filtros"><label>Periodo<select data-c="periodo">${[['semana', 'Esta semana'], ['ciclo', 'Este ciclo'], ['mes', 'Este mes'], ['año', 'Este año'], ['todo', 'Todo']].map(([k, t]) => `<option value="${k}" ${ui.periodo === k ? 'selected' : ''}>${t}</option>`).join('')}</select></label><span class="gris">${ui.periodo === 'todo' ? '' : (ui.periodo === 'ciclo' && L.ciclo(hoy(), cfg).numero === 1 ? 'Hasta el ' : fechaES(desde) + ' – ') + fechaES(hasta)}</span></div>
       <div class="kpis"><div><span>Visitas</span><b>${nf(T.visitas)}</b></div><div><span>Reuniones agendadas</span><b>${nf(T.reuniones)}</b></div><div><span>Clientes nuevos</span><b>${nf(T.altas)}</b></div><div><span>Vendido (CRM)</span><b>${eur(T.vendido)}</b></div><div><span>Pendiente de respuesta</span><b>${eur(T.pendiente)}</b></div><div><span>Gasto de calle</span><b>${eur(T.gasto)}</b></div></div>
+      <section><h3>Tracker diario (Google Sheet)</h3>${trackerTabla(desde, hasta)}</section>
       <section><h3>Actividad por comercial</h3>${tabla([['Visitas realizadas', r => r.visitas], ['· salones conocidos', r => r.conocidos], ['· salones no conocidos', r => r.noConocidos], ['Atendidas', r => r.atendidas], ['No atendidas', r => r.porResultado.N || 0], ['En seguimiento', r => r.porResultado.S || 0], ['Reuniones agendadas', r => r.reuniones], ['Primer pedido / clientes nuevos', r => r.altas], ['Campañas presentadas', r => r.campanasPresentadas], ['Campañas vendidas', r => r.campanasVendidas], ['Descartados', r => r.porResultado.X || 0], ['No contactar', r => r.porResultado.NC || 0]])}</section>
       <section><h3>Oportunidades (hoy)</h3>${tabla([['Abiertas (seguimiento y reunión)', r => r.abiertas], ['Por abrir (sin visitar)', r => r.porAbrir], ['Clientes activos', r => r.clientesActivos]])}</section>
       <section><h3>Kilómetros</h3>${tabla([['Km previstos de las rutas hechas', r => r.kmPlan, v => nf(v, 1)], ['Km hechos (marcados por el comercial)', r => r.km, v => nf(v, 1)], ['Diferencia', r => r.km - r.kmPlan, v => nf(v, 1)]])}</section>
@@ -632,6 +645,26 @@
     $('#masinfo').textContent = `${nuevos.length} salones nuevos añadidos · ${repetidos} ya existían y se han saltado.`;
     aviso(`${nuevos.length} salones añadidos`);
   }
+  const TRK_COL = { 'visitas realizadas conocidos': 'vc', 'visitas realizadas no conocidos': 'vn', 'visitas atendidas 5 min conocidos': 'ac', 'visitas atendidas 5 min no conocidos': 'an', 'reun agendadas conocidos': 'rac', 'reun agendadas no conocidos': 'ran', 'reun realizadas conocidos': 'rrc', 'reun realizadas no conocidos': 'rrn', 'pruebas agendadas': 'pa', 'pruebas realizadas': 'pr', 'primer pedido': 'pp', 'cierres arranques proyectos': 'ci', 'campanas presentadas': 'cp', 'campanas vendidas': 'cv', 'clientes activos': 'ca', 'pedidos tramitados': 'pe', 'importe pedidos': 'im', 'devoluciones': 'de' };
+  async function cargarTracker(file) {
+    const norm = x => (x || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+    const filas = leerCSV(await file.text()), cab = filas[0].map(norm);
+    const iF = cab.indexOf('fecha'), iC = cab.indexOf('comercial'), iA = cab.indexOf('actualizado');
+    if (iF < 0 || iC < 0) return aviso('No es la pestaña Registros (faltan Fecha y Comercial)', true);
+    const num = v => { const t = (v || '').replace(/[^\d,.-]/g, '').replace(/\.(?=\d{3}\b)/g, '').replace(',', '.'); return t === '' ? 0 : +t || 0; };
+    const out = [];
+    for (const r of filas.slice(1)) {
+      const m = (r[iF] || '').match(/(\d{1,2})\/(\d{1,2})\/(\d{4})/); if (!m) continue;
+      const fecha = `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`, owner = norm(r[iC]);
+      if (!owner) continue;
+      const datos = {}; cab.forEach((h, i) => { const k = TRK_COL[h]; if (k) datos[k] = num(r[i]); });
+      out.push({ id: `${owner}-${fecha}`, owner, fecha, datos, actualizado: (r[iA] || '').trim() || null });
+    }
+    if (!out.length) return aviso('No he encontrado filas con fecha', true);
+    for (const o of out) { db.tracker = db.tracker.filter(x => x.id !== o.id); db.tracker.push(o); }
+    await guardar({ tracker: out });
+    $('#trkinfo').textContent = `${out.length} días cargados del tracker.`; aviso('Tracker actualizado');
+  }
   function vAjustes() {
     const sin = db.salones.filter(s => !s.owner).length;
     const campo = (k, t, tipo = 'number') => `<label>${t}<input name="${k}" type="${tipo}" step="any" value="${esc(cfg[k])}" required></label>`;
@@ -642,11 +675,14 @@
       <section><h3>Orden de los bloques en el ciclo</h3>${comerciales().map(c => `<p><b>${nombreC(c)}</b></p>${bloquesDe(c).map(b => `<div class="fila"><div>Semana ${b.orden} · ${esc(b.nombre)}</div>${b.orden > 1 ? `<button class="btn mini" data-a="adelantar" data-id="${esc(b.id)}">↑</button>` : ''}</div>`).join('')}`).join('')}</section>
       <section><h3>Añadir más salones desde una hoja</h3><p class="gris">Para sumar salones a los que ya hay (por ejemplo los de un Google Sheet: Archivo → Descargar → CSV). No borra ni cambia nada: los que ya existen se saltan y los nuevos entran sin comercial, agrupados por zona. Columnas que entiende: Nombre, Dirección, Municipio, Provincia, Comarca, CP, Teléfono, Email, Instagram, Web.</p>
         <label class="btn">Elegir CSV<input type="file" accept=".csv,.tsv,.txt" id="fmas" hidden></label><p class="gris" id="masinfo"></p></section>
+      <section><h3>Actualizar el tracker</h3><p class="gris">Descarga la pestaña <b>Registros</b> del Google Sheet como CSV (Archivo → Descargar → CSV) y cárgala aquí. Sustituye los días que ya estaban y añade los nuevos. Las cifras salen en el panel de dirección.</p>
+        <label class="btn">Elegir CSV de Registros<input type="file" accept=".csv" id="ftrk" hidden></label><p class="gris" id="trkinfo"></p></section>
       <section><h3>Salones sin comercial (${sin})</h3><p class="gris">Son los salones por asignar (Castellón, Alicante, Ribera…) y los clientes que solo ve dirección. Un salón por asignar entra solo en una ruta si queda a menos de ${cfg.radio_km || 10} km de sus salones.</p><button class="btn" data-a="sinasignar">Ver y asignar</button></section>
       <section><h3>Kilómetros y ubicación</h3><p class="gris">Localiza los salones con OpenStreetMap y calcula los km por carretera de cada ruta (unos 1,1 s por salón; se puede dejar a medias y seguir). Los salones sin asignar se localizan para aplicar la regla de los ${cfg.radio_km || 10} km.</p>
         <div class="acciones"><button class="btn" data-a="kmrutas">Calcular km de todas las rutas</button><button class="btn" data-a="localizarlibres">Localizar salones sin asignar</button></div><p class="gris" id="kminfo"></p></section>
       <section class="caja"><h3>Salones sin asignar por zona</h3>${zonasLibres()}</section>
       <section><h3>Copia de seguridad</h3><button class="btn" data-a="exportar">Descargar todo (JSON)</button></section>`;
+    $('#ftrk').onchange = e => { const f = e.target.files[0]; e.target.value = ''; f && cargarTracker(f).catch(x => aviso('No se ha podido leer: ' + x.message, true)); };
     $('#fmas').onchange = e => { const f = e.target.files[0]; e.target.value = ''; f && masSalones(f).catch(x => aviso('No se ha podido leer: ' + x.message, true)); };
     $('#fcfg').onsubmit = async ev => {
       ev.preventDefault();

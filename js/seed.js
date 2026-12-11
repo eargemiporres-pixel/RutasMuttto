@@ -22,7 +22,7 @@
       ruta_salones.push({ id: `${r.id}-b-${sid}`, ruta_id: r.id, salon_id: sid, owner: r.owner, orden: i + 1, tipo: 'banquillo', activo: true, origen: 'pdf' });
     });
     const compras = seed.compras.map(c => ({ ...c }));
-    const db = { config: [{ id: 1, data: cfg }], bloques: seed.bloques, salones, rutas, ruta_salones, compras, visitas: [], ofertas: (seed.ofertas || []).map(o => ({ ...o })), jornadas: [] };
+    const db = { config: [{ id: 1, data: cfg }], bloques: seed.bloques, salones, rutas, ruta_salones, compras, visitas: [], ofertas: (seed.ofertas || []).map(o => ({ ...o })), jornadas: [], tracker: (seed.tracker || []).map(t => ({ ...t })) };
     // días con menos salones nuevos que el bloque (p. ej. porque uno ya es cliente): se completan
     const vista = { ...db, byId };
     let n = 0;
