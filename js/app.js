@@ -259,14 +259,20 @@
     modal(`<h2>${esc(s.nombre)}</h2><form id="fv">
       <fieldset class="res"><legend>¿Qué ha pasado?</legend>${Object.entries(L.RESULTADOS).map(([k, r]) => `<label><input type="radio" name="resultado" value="${k}" ${k === pre ? 'checked' : ''} required><span>${r.txt}</span></label>`).join('')}</fieldset>
       <label>Observaciones<textarea name="obs" rows="3" placeholder="Qué te ha contado, con quién has hablado, objeciones…"></textarea></label>
-      <fieldset><legend>¿Le has ofrecido algo?</legend>
-        <label>Producto o servicio<select name="producto"><option value="">Nada</option>${cfg.catalogo.map(([k, t]) => `<option value="${k}">${esc(t)}</option>`).join('')}</select></label>
-        <div class="dos"><label>Importe (€)<input name="importe" type="number" step="0.01" min="0"></label>
-        <label>Resultado<select name="estado"><option value="ofrecido">Ofrecido</option><option value="vendido">Vendido</option><option value="rechazado">No le interesa</option></select></label></div></fieldset>
+      <fieldset><legend>¿Le has ofrecido algo? (puedes añadir varios)</legend><div id="ofs"></div>
+        <button type="button" class="btn" id="masof">+ Añadir producto o servicio</button></fieldset>
       <div class="dos"><label>Fecha de la visita<input type="date" name="fecha" value="${hoy()}" max="${hoy()}" required></label><label>Próximo contacto<input type="date" name="proxima"></label></div>
       <button class="btn pri grande">Guardar visita</button></form>`);
     const f = $('#fv');
-    f.producto.onchange = () => { const it = cfg.catalogo.find(x => x[0] === f.producto.value); f.importe.value = it && it[2] ? it[2] : ''; };
+    const nuevaOf = () => {
+      const d = document.createElement('div'); d.className = 'of';
+      d.innerHTML = `<label>Producto o servicio<select class="op"><option value="">Nada</option>${cfg.catalogo.map(([k, t]) => `<option value="${k}">${esc(t)}</option>`).join('')}</select></label>
+        <div class="dos"><label>Importe (€)<input class="oi" type="number" step="0.01" min="0"></label>
+        <label>Resultado<select class="oe"><option value="ofrecido">Ofrecido</option><option value="vendido">Vendido</option><option value="rechazado">No le interesa</option></select></label></div>`;
+      d.querySelector('.op').onchange = e => { const it = cfg.catalogo.find(x => x[0] === e.target.value); d.querySelector('.oi').value = it && it[2] ? it[2] : ''; };
+      $('#ofs').appendChild(d);
+    };
+    nuevaOf(); $('#masof').onclick = nuevaOf;
     f.onsubmit = async ev => {
       ev.preventDefault(); const d = Object.fromEntries(new FormData(f));
       const cambios = L.registrarVisita(db, { salon: s, ruta: ui.vista === 'ruta' && rutaActual() && db.ruta_salones.some(e => e.ruta_id === rutaActual().id && e.salon_id === s.id) ? rutaActual() : null, resultado: d.resultado, observaciones: d.obs.trim(), fecha: d.fecha, proxima: d.proxima, id, cfg });
@@ -276,10 +282,8 @@
         if (!['AG', 'X', 'NC'].includes(d.resultado)) for (const e of db.ruta_salones.filter(x => x.salon_id === s.id && !x.activo)) { e.activo = true; cambios.ruta_salones.push(e); }
       }
       db.visitas.push(...cambios.visitas);
-      if (d.producto) {
-        const o = { id: id(), salon_id: s.id, owner: s.owner, producto: d.producto, estado: d.estado, importe: +d.importe || 0, fecha: d.fecha, nota: '' };
-        db.ofertas.push(o); cambios.ofertas = [o];
-      }
+      const nofs = [...f.querySelectorAll('.of')].filter(x => x.querySelector('.op').value).map(x => ({ id: id(), salon_id: s.id, owner: s.owner, producto: x.querySelector('.op').value, estado: x.querySelector('.oe').value, importe: +x.querySelector('.oi').value || 0, fecha: d.fecha, nota: '' }));
+      if (nofs.length) { db.ofertas.push(...nofs); cambios.ofertas = nofs; }
       f.querySelector('button.grande').disabled = true;
       await guardar(cambios); cerrar(); pintar();
       aviso(cambios.nuevos.length ? `Guardado. Entra en la ruta: ${cambios.nuevos.map(x => x.nombre).join(', ')}` : 'Visita guardada');
@@ -479,6 +483,7 @@
         ${visitas.map(v => `<div class="fila"><div><b>${fechaES(v.fecha)} · ${L.RESULTADOS[v.resultado]?.txt || ''}</b><div>${esc(v.observaciones)}</div>${v.proxima ? `<div class="gris">Próximo contacto: ${fechaES(v.proxima)}</div>` : ''}</div></div>`).join('') || '<p class="vacio">Todavía sin visitas.</p>'}</details>
 
       <details open><summary>Ofertas y ventas (${ofertas.length})</summary>
+        ${(() => { const v = [...new Set(ofertas.filter(o => o.estado === 'vendido' || o.estado === 'realizado').map(o => cfg.catalogo.find(x => x[0] === o.producto)?.[1] || o.producto))]; return v.length ? `<p><b>Servicios contratados (${v.length}):</b> ${v.map(esc).join(' · ')}</p>` : ''; })()}
         ${ofertas.map(o => `<div class="fila"><div><b>${esc(cfg.catalogo.find(x => x[0] === o.producto)?.[1] || o.producto)}</b><div class="gris">${fechaES(o.fecha)} · ${eur(o.importe)}${o.nota ? ' · ' + esc(o.nota) : ''}</div></div>
           <select data-oferta="${esc(o.id)}">${[['ofrecido', 'Ofrecido'], ['vendido', 'Vendido'], ['realizado', 'Hecho / asistió'], ['rechazado', 'No le interesa']].map(([k, t]) => `<option value="${k}" ${o.estado === k ? 'selected' : ''}>${t}</option>`).join('')}</select></div>`).join('')}
         <form id="fo" class="linea"><select name="producto" required>${cfg.catalogo.map(([k, t]) => `<option value="${k}">${esc(t)}</option>`).join('')}</select><input name="importe" type="number" step="0.01" min="0" placeholder="€"><select name="estado"><option value="ofrecido">Ofrecido</option><option value="vendido">Vendido</option><option value="realizado">Hecho / asistió</option><option value="rechazado">No le interesa</option></select><input name="nota" placeholder="Nota"><button class="btn">Añadir</button></form></details>
