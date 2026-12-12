@@ -590,10 +590,11 @@
       const b = db.bloques.find(x => x.id === r.bloque), es = entradas(r).map(e => L.columnaK(db, e, ciclo.desde, ciclo.hasta));
       const n = k => es.filter(x => x === k).length, total = es.filter(Boolean).length, hechos = total - n('porvisitar');
       return { r, b, total, hechos, seg: n('seguimiento') + n('noatendida'), av: n('reunion') + n('cliente'), fuera: n('descartado'), pct: total ? hechos / total : 0 };
-    }).sort((a, b) => a.b.orden - b.b.orden || a.r.owner.localeCompare(b.r.owner) || a.r.dia - b.r.dia);
+    }).filter(x => x.b).sort((a, b) => a.b.orden - b.b.orden || a.r.owner.localeCompare(b.r.owner) || a.r.dia - b.r.dia);
     const limite = L.iso(L.dia(hoy()) - 92).slice(0, 7);
     const dormidos = db.salones.filter(s => s.etiqueta !== 'prospecto').map(s => ({ s, ult: (idxCompras.get(s.id) || []).reduce((m, c) => c.mes > m ? c.mes : m, '') })).filter(x => x.ult && x.ult < limite);
-    $('#main').innerHTML = `<div class="filtros"><label>Periodo<select data-c="periodo">${[['semana', 'Esta semana'], ['ciclo', 'Este ciclo'], ['mes', 'Este mes'], ['año', 'Este año'], ['todo', 'Todo']].map(([k, t]) => `<option value="${k}" ${ui.periodo === k ? 'selected' : ''}>${t}</option>`).join('')}</select></label><span class="gris">${ui.periodo === 'todo' ? '' : (ui.periodo === 'ciclo' && L.ciclo(hoy(), cfg).numero === 1 ? 'Hasta el ' : fechaES(desde) + ' – ') + fechaES(hasta)}</span></div>
+    const huerfanas = db.rutas.filter(r => !db.bloques.some(b => b.id === r.bloque)).length;
+    $('#main').innerHTML = (huerfanas ? `<p class="aviso-datos" style="background:#fde8e4;padding:10px;border-radius:8px"><b>Datos mezclados:</b> ${huerfanas} rutas no tienen semana. Se cargó el fichero sin vaciar antes las tablas: ejecuta <code>migracion-2-rutas-20.sql</code> en Supabase y vuelve a cargar el fichero de datos.</p>` : '') + `<div class="filtros"><label>Periodo<select data-c="periodo">${[['semana', 'Esta semana'], ['ciclo', 'Este ciclo'], ['mes', 'Este mes'], ['año', 'Este año'], ['todo', 'Todo']].map(([k, t]) => `<option value="${k}" ${ui.periodo === k ? 'selected' : ''}>${t}</option>`).join('')}</select></label><span class="gris">${ui.periodo === 'todo' ? '' : (ui.periodo === 'ciclo' && L.ciclo(hoy(), cfg).numero === 1 ? 'Hasta el ' : fechaES(desde) + ' – ') + fechaES(hasta)}</span></div>
       <div class="kpis"><div><span>Visitas</span><b>${nf(T.visitas)}</b></div><div><span>Reuniones agendadas</span><b>${nf(T.reuniones)}</b></div><div><span>Clientes nuevos</span><b>${nf(T.altas)}</b></div><div><span>Vendido (CRM)</span><b>${eur(T.vendido)}</b></div><div><span>Pendiente de respuesta</span><b>${eur(T.pendiente)}</b></div><div><span>Gasto de calle</span><b>${eur(T.gasto)}</b></div></div>
       <section><h3>Tracker diario (Google Sheet)</h3>${trackerTabla(desde, hasta)}</section>
       <section><h3>Actividad por comercial</h3>${tabla([['Visitas realizadas', r => r.visitas], ['· salones conocidos', r => r.conocidos], ['· salones no conocidos', r => r.noConocidos], ['Atendidas', r => r.atendidas], ['No atendidas', r => r.porResultado.N || 0], ['En seguimiento', r => r.porResultado.S || 0], ['Reuniones agendadas', r => r.reuniones], ['Primer pedido / clientes nuevos', r => r.altas], ['Campañas presentadas', r => r.campanasPresentadas], ['Campañas vendidas', r => r.campanasVendidas], ['Descartados', r => r.porResultado.X || 0], ['No contactar', r => r.porResultado.NC || 0]])}</section>
@@ -728,7 +729,7 @@
     },
     mas: () => { ui.pag++; ui.relista(); },
     repartir,
-    irruta: b => { const r = db.rutas.find(x => x.id === b.dataset.r); ui.comercial = r.owner; ui.semana = db.bloques.find(x => x.id === r.bloque).orden; ui.dia = r.dia; ui.vista = 'ruta'; pintar(); },
+    irruta: b => { const r = db.rutas.find(x => x.id === b.dataset.r); ui.comercial = r.owner; ui.semana = (db.bloques.find(x => x.id === r.bloque) || { orden: 1 }).orden; ui.dia = r.dia; ui.vista = 'ruta'; pintar(); },
     adelantar: b => adelantar(b.dataset.id),
     kmrutas: async b => {
       b.disabled = true; const info = t => $('#kminfo').textContent = t; const saltadas = [];
