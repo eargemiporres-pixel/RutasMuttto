@@ -78,9 +78,15 @@
     async importar(db, progreso) {
       for (const t of TABLAS) {
         const filas = db[t] || [];
-        for (let i = 0; i < filas.length; i += 500) {
-          chk(await cliente().from(t).upsert(filas.slice(i, i + 500), { onConflict: 'id', ignoreDuplicates: true }));
-          progreso && progreso(`${t}: ${Math.min(i + 500, filas.length)} de ${filas.length}`);
+        for (let i = 0; i < filas.length; i += 200) {
+          let r = null;
+          for (let intento = 0; intento < 3; intento++) {   // un corte de red no debe tirar toda la carga
+            r = await cliente().from(t).upsert(filas.slice(i, i + 200), { onConflict: 'id', ignoreDuplicates: true });
+            if (!r.error) break;
+            await new Promise(ok => setTimeout(ok, 1500 * (intento + 1)));
+          }
+          if (r.error) throw new Error(`Error cargando «${t}» (fila ${i}): ${r.error.message}`);
+          progreso && progreso(`${t}: ${Math.min(i + 200, filas.length)} de ${filas.length}`);
         }
       }
     }
