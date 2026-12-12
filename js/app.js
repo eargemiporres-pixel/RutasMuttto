@@ -12,7 +12,7 @@
   let yo, db, cfg;
   const LOGO = window.__LOGO__ || 'assets/logo-muttto.png';
   const marca = `<img class="logo-g" src="${LOGO}" alt="muttto · the beauty lab"><h1>Rutas comerciales</h1>`;
-  const VISTAS = { admin: ['panel', 'ruta', 'salones', 'clientes', 'ajustes'], comercial: ['ruta', 'salones', 'clientes', 'guion'] };
+  const VISTAS = { admin: ['panel', 'ruta', 'salones', 'mapa', 'clientes', 'ajustes'], comercial: ['ruta', 'salones', 'mapa', 'clientes', 'guion'] };
   /* Enlaces directos: #panel, #ruta, #salones… y, solo en modo prueba, ?soy=emilio|jose|direccion */
   const pedida = () => { const v = location.hash.slice(1); return VISTAS[yo.rol]?.includes(v) ? v : null; };
   const ponerHash = () => { if (location.hash !== '#' + ui.vista) history.replaceState(null, '', location.pathname + location.search + '#' + ui.vista); };
@@ -132,18 +132,94 @@
   /* ---------- marco ---------- */
   function pintar() {
     const menu = admin()
-      ? [['panel', 'Panel'], ['ruta', 'Rutas'], ['salones', 'Salones'], ['clientes', 'Clientes'], ['ajustes', 'Ajustes']]
-      : [['ruta', 'Mi ruta'], ['salones', 'Mis salones'], ['clientes', 'Mis clientes'], ['guion', 'Guion']];
+      ? [['panel', 'Panel'], ['ruta', 'Rutas'], ['salones', 'Salones'], ['mapa', 'Mapa'], ['clientes', 'Clientes'], ['ajustes', 'Ajustes']]
+      : [['ruta', 'Mi ruta'], ['salones', 'Mis salones'], ['mapa', 'Mapa'], ['clientes', 'Mis clientes'], ['guion', 'Guion']];
     ponerHash();
     $('#app').innerHTML = `<header><img class="logo" src="${LOGO}" alt="muttto"><nav>${menu.map(([v, t]) => `<button data-a="vista" data-v="${v}" class="${ui.vista === v ? 'on' : ''}">${t}</button>`).join('')}</nav>
       <button class="quien" data-a="salir" title="Salir">${esc(admin() ? 'Dirección' : nombreC(yo.comercial))} ⎋</button></header>
       ${Store.nube ? '' : '<div class="banda">Modo prueba · los cambios solo se guardan en este dispositivo</div>'}<main id="main"></main>`;
-    ({ ruta: vRuta, salones: vSalones, clientes: vClientes, guion: vGuion, panel: vPanel, ajustes: vAjustes })[ui.vista]();
+    ({ ruta: vRuta, salones: vSalones, mapa: vMapa, clientes: vClientes, guion: vGuion, panel: vPanel, ajustes: vAjustes })[ui.vista]();
   }
   const nombreC = c => c ? c[0].toUpperCase() + c.slice(1) : 'Sin asignar';
   const comerciales = () => ['emilio', 'jose', ...new Set(db.salones.map(s => s.owner).filter(o => o && o !== 'emilio' && o !== 'jose'))];
 
   /* ---------- ruta ---------- */
+
+  /* ---------- mapa de zonas (Leaflet + OpenStreetMap) ---------- */
+  const COLOR = { jose: '#2f6fa8', emilio: '#d9822b', libre: '#8f998f' };
+  const colorDe = o => COLOR[o] || '#7a4f9a';
+  function cargarLeaflet() {
+    if (window.L && window.L.map) return Promise.resolve(window.L);
+    return new Promise((ok, ko) => {
+      const css = document.createElement('link'); css.rel = 'stylesheet'; css.href = 'https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css'; document.head.appendChild(css);
+      const js = document.createElement('script'); js.src = 'https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js';
+      js.onload = () => ok(window.L); js.onerror = () => ko(new Error('No se ha podido cargar el mapa (sin conexión).'));
+      document.head.appendChild(js);
+    });
+  }
+  // sitio que representa a un salón en el mapa: el barrio en València ciudad, o el municipio
+  function zonaDe(s) {
+    const m = (s.municipio || '').trim(), partes = m.split(/\s*[–-]\s*/);
+    const esVal = /^val[eè]ncia$/i.test(partes[0]);
+    let nombre, consulta;
+    if (esVal && partes[1] && !/^cp\b/i.test(partes[1]) && !/sin barrio/i.test(partes[1])) { nombre = 'València · ' + partes[1].trim(); consulta = partes[1].trim() + ', València'; }
+    else if (esVal && s.barrio && !/^cp\b|sin distrito/i.test(s.barrio)) { nombre = 'València · ' + s.barrio; consulta = s.barrio + ', València'; }
+    else if (esVal) { nombre = 'València'; consulta = 'València'; }
+    else { nombre = partes[0].replace(/\s*\(.*\)\s*$/, '').trim(); consulta = nombre + (s.provincia ? ', ' + s.provincia : ', Comunitat Valenciana'); }
+    return nombre ? { nombre, consulta } : null;
+  }
+  async function prepararMapa(info) {
+    const zonas = new Map();
+    for (const s of db.salones) { if (s.etiqueta !== 'prospecto') continue; const z = zonaDe(s); if (!z) continue; (zonas.get(z.nombre) || zonas.set(z.nombre, { ...z, o: {} }).get(z.nombre)); const w = zonas.get(z.nombre), k = s.owner || 'libre'; w.o[k] = (w.o[k] || 0) + 1; }
+    cfg.geo ||= {}; let n = 0; const pendientes = [...zonas.values()].filter(z => !(z.nombre in cfg.geo));
+    for (const [i, z] of pendientes.entries()) {
+      info(`Localizando zonas ${i + 1} de ${pendientes.length}: ${z.nombre}…`);
+      const r = await fetch('https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=es&viewbox=-1.6,40.9,0.7,37.7&bounded=1&q=' + encodeURIComponent(z.consulta)).then(r => r.json()).catch(() => null);
+      if (r) cfg.geo[z.nombre] = r[0] ? [+(+r[0].lat).toFixed(4), +(+r[0].lon).toFixed(4)] : null;
+      await new Promise(ok => setTimeout(ok, 1100));
+      if (++n % 25 === 0) await guardar({ config: [{ id: 1, data: cfg }] });
+    }
+    cfg.zonas = {};
+    for (const z of zonas.values()) { const g = cfg.geo[z.nombre]; if (g) cfg.zonas[z.nombre] = { la: g[0], ln: g[1], o: z.o }; }
+    await guardar({ config: [{ id: 1, data: cfg }] });
+    return Object.keys(cfg.zonas).length;
+  }
+  function vMapa() {
+    const mis = admin() ? null : yo.comercial;
+    $('#main').innerHTML = `<div class="filtros">${admin() ? '<button class="btn" id="bmapa">Actualizar el mapa (localiza los municipios)</button>' : ''}
+      <div id="leyenda" class="gris"></div></div><p class="gris" id="mapainfo"></p><div id="mapa" style="height:68vh;min-height:360px;border-radius:12px;background:#e8e6df"></div>`;
+    const zonas = Object.entries(cfg.zonas || {});
+    const leyenda = ['jose', 'emilio', 'libre'].map(o => `<label style="margin-right:14px"><input type="checkbox" class="fz" value="${o}" checked> <span style="display:inline-block;width:12px;height:12px;border-radius:50%;background:${COLOR[o]};vertical-align:-1px"></span> ${nombreC(o === 'libre' ? null : o)}${mis && o === mis ? ' (tú)' : ''}</label>`).join('');
+    $('#leyenda').innerHTML = leyenda;
+    if (admin()) $('#bmapa').onclick = async ev => {
+      const b = ev.target; b.disabled = true;
+      try { const n = await prepararMapa(t => $('#mapainfo').textContent = t); vMapa(); $('#mapainfo').textContent = `Hecho: ${n} zonas en el mapa.`; return; } catch (e) { $('#mapainfo').textContent = 'Se ha parado: ' + e.message; }
+      b.disabled = false;
+    };
+    if (!zonas.length) { $('#mapainfo').textContent = admin() ? 'El mapa aún no tiene zonas. Pulsa «Actualizar el mapa» (tarda unos minutos y se puede repetir).' : 'Dirección todavía no ha preparado el mapa de zonas.'; }
+    cargarLeaflet().then(Lf => {
+      if (!$('#mapa')) return;
+      const mapa = Lf.map('mapa').setView([39.45, -0.55], 8);
+      Lf.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 18, attribution: '© OpenStreetMap' }).addTo(mapa);
+      const capas = { jose: Lf.layerGroup(), emilio: Lf.layerGroup(), libre: Lf.layerGroup() }, ptos = [];
+      for (const [nombre, z] of zonas) {
+        const dom = Object.entries(z.o).filter(([k]) => k !== 'libre').sort((a, b) => b[1] - a[1])[0], dueno = dom ? dom[0] : 'libre', n = Object.values(z.o).reduce((a, b) => a + b, 0);
+        const c = Lf.circle([z.la, z.ln], { radius: 1800 + Math.sqrt(n) * 650, color: colorDe(dueno), weight: 1, fillColor: colorDe(dueno), fillOpacity: dueno === 'libre' ? 0.18 : 0.38 });
+        const reparto = admin() ? '<br>' + Object.entries(z.o).map(([k, v]) => `${nombreC(k === 'libre' ? null : k)}: ${v}`).join(' · ') : '';
+        c.bindPopup(`<b>${esc(nombre)}</b><br>${dueno === 'libre' ? 'Sin asignar' : 'Zona de ' + esc(nombreC(dueno))}${reparto}`);
+        (capas[dueno] || (capas[dueno] = Lf.layerGroup())).addLayer(c); ptos.push([z.la, z.ln]);
+      }
+      // el comercial ve además los salones de su ruta de hoy, si ya están localizados
+      if (mis) {
+        const cc = L.ciclo(hoy(), cfg), b = bloquesDe(mis)[cc.semana - 1], r = b && db.rutas.find(x => x.bloque === b.id && x.dia === Math.min(cc.diaSemana, cfg.dias_semana || 5));
+        let i = 0, n = 0; if (r) for (const e of entradas(r)) { i++; const sl = db.byId.get(e.salon_id); if (sl && sl.lat != null) { n++; Lf.marker([sl.lat, sl.lng]).addTo(mapa).bindPopup(`<b>${i}. ${esc(sl.nombre)}</b><br>${esc(sl.direccion || '')}`); ptos.push([sl.lat, sl.lng]); } }
+        if (r && n) $('#mapainfo').textContent = `Pinchos: ${n} salones de tu ruta de hoy ya localizados.`;
+      }
+      const pintarCapas = () => document.querySelectorAll('.fz').forEach(ch => { const g = capas[ch.value]; if (!g) return; ch.checked ? g.addTo(mapa) : mapa.removeLayer(g); });
+      document.querySelectorAll('.fz').forEach(ch => ch.onchange = pintarCapas); pintarCapas();
+      if (ptos.length) mapa.fitBounds(ptos, { padding: [20, 20] });
+    }).catch(e => { $('#mapainfo').textContent = e.message; });
+  }
   const bloquesDe = o => db.bloques.filter(b => b.owner === o).sort((a, b) => a.orden - b.orden);
   function rutaActual() {
     const b = bloquesDe(ui.comercial)[ui.semana - 1];
