@@ -16,7 +16,7 @@
   /* Enlaces directos: #panel, #ruta, #salones… y, solo en modo prueba, ?soy=emilio|jose|direccion */
   const pedida = () => { const v = location.hash.slice(1); return VISTAS[yo.rol]?.includes(v) ? v : null; };
   const ponerHash = () => { if (location.hash !== '#' + ui.vista) history.replaceState(null, '', location.pathname + location.search + '#' + ui.vista); };
-  const ui = { vista: null, comercial: null, semana: null, dia: null, col: 'porvisitar', q: '', fEtq: '', fEst: '', fProd: '', pag: 1, periodo: 'ciclo', cq: '', cprod: '' };
+  const ui = { vista: null, comercial: null, semana: null, dia: null, col: 'porvisitar', q: '', fEtq: '', fEst: '', fProd: '', pag: 1, periodo: 'ciclo', cq: '', cprod: '', fRuta: 'hoy' };
   const admin = () => yo.rol === 'admin';
 
   /* ---------- datos ---------- */
@@ -424,15 +424,20 @@
       <input id="q" placeholder="Buscar salón, calle, municipio o teléfono" value="${esc(ui.q)}">
       <select data-c="fEtq">${opc(Object.entries(L.ETIQUETAS), ui.fEtq, 'Todas las etiquetas')}</select>
       <select data-c="fEst">${opc(Object.entries(L.ESTADOS), ui.fEst, 'Todos los estados')}</select>
-      ${admin() ? `<select data-c="fOwn">${opc([...comerciales().map(c => [c, nombreC(c)]), ['-', 'Sin asignar']], ui.fOwn, 'Todos los comerciales')}</select>` : ''}
+      ${admin() ? `<select data-c="fOwn">${opc([...comerciales().map(c => [c, nombreC(c)]), ['-', 'Sin asignar']], ui.fOwn, 'Todos los comerciales')}</select>` : `<select data-c="fRuta"><option value="">Todos mis salones</option><option value="hoy" ${ui.fRuta === 'hoy' ? 'selected' : ''}>Mi ruta de hoy</option></select>`}
     </div><div id="lista"></div>`;
+    const hoyRuta = new Map();   // salón → columna en la ruta de hoy (los mismos que salen en «Mi ruta»)
+    if (!admin() && ui.fRuta === 'hoy') {
+      const c = L.ciclo(hoy(), cfg), b = bloquesDe(yo.comercial)[c.semana - 1], r = b && db.rutas.find(x => x.bloque === b.id && x.dia === Math.min(c.diaSemana, cfg.dias_semana || 5));
+      if (r) for (const e of entradas(r)) { const col = L.columnaK(db, e, c.desde, c.hasta); if (col) hoyRuta.set(e.salon_id, col); }
+    }
     const lista = () => {
       const q = L.norm(ui.q.trim());
-      const res = db.salones.filter(s => (admin() || s.owner === yo.comercial) && (!ui.fEtq || s.etiqueta === ui.fEtq) && (!ui.fEst || s.estado === ui.fEst) && (!ui.fOwn || (ui.fOwn === '-' ? !s.owner : s.owner === ui.fOwn)) &&
+      const res = db.salones.filter(s => (admin() || s.owner === yo.comercial) && (ui.fRuta !== 'hoy' || admin() || hoyRuta.has(s.id)) && (!ui.fEtq || s.etiqueta === ui.fEtq) && (!ui.fEst || s.estado === ui.fEst) && (!ui.fOwn || (ui.fOwn === '-' ? !s.owner : s.owner === ui.fOwn)) &&
         (!q || L.norm(`${s.nombre} ${s.direccion} ${s.municipio} ${s.telefono}`).includes(q)))
-        .sort((a, b) => (a.prio || 'Z').localeCompare(b.prio || 'Z') || a.nombre.localeCompare(b.nombre));
+          .sort((a, b) => hoyRuta.size ? [...hoyRuta.keys()].indexOf(a.id) - [...hoyRuta.keys()].indexOf(b.id) : (a.prio || 'Z').localeCompare(b.prio || 'Z') || a.nombre.localeCompare(b.nombre));
       const ver = res.slice(0, ui.pag * 60);
-      $('#lista').innerHTML = `<p class="gris">${nf(res.length)} salones</p><div class="rejilla">${ver.map(s => `<article class="card"><div class="top"><span class="tag">${esc(s.prio || '–')}</span><span class="tag">${esc(L.ESTADOS[s.estado])}</span>${s.etiqueta !== 'prospecto' ? `<span class="tag cli">${esc(L.ETIQUETAS[s.etiqueta])}</span>` : ''}</div>
+      $('#lista').innerHTML = `<p class="gris">${nf(res.length)} salones</p><div class="rejilla">${ver.map(s => `<article class="card"><div class="top"><span class="tag">${esc(s.prio || '–')}</span>${hoyRuta.has(s.id) ? `<span class="tag" style="background:#e6efe4">Hoy: ${esc((L.KCOLS.find(k => k[0] === hoyRuta.get(s.id)) || [0, ''])[1])}</span>` : ''}<span class="tag">${esc(L.ESTADOS[s.estado])}</span>${s.etiqueta !== 'prospecto' ? `<span class="tag cli">${esc(L.ETIQUETAS[s.etiqueta])}</span>` : ''}</div>
         <button class="nombre" data-a="ficha" data-id="${esc(s.id)}">${esc(s.nombre)}</button><div class="gris">${esc(s.municipio || 'Sin dirección')}${s.ticket ? ' · ticket ' + nf(s.ticket) + ' €' : ''}${admin() ? ' · ' + nombreC(s.owner) : ''}</div></article>`).join('')}</div>
         ${res.length > ver.length ? '<button class="btn grande" data-a="mas">Ver más</button>' : ''}`;
     };
