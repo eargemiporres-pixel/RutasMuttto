@@ -32,7 +32,7 @@
     db = raw;
     db.byId = new Map(db.salones.map(s => [s.id, s]));
     db.ruta_salones = db.ruta_salones.filter(e => db.byId.has(e.salon_id));   // p. ej. un salón reasignado a otro comercial
-    cfg = (db.config[0] || {}).data || { inicio_ciclo: '2026-12-14', semanas_ciclo: 4, dias_semana: 5, radio_km: 10, nuevos_dia: 6, extras_dia: 4, dieta: 15, eur_km: 0.26, catalogo: [] };
+    cfg = (db.config.find(c => c.id === 1) || db.config[0] || {}).data || { inicio_ciclo: '2026-12-14', semanas_ciclo: 4, dias_semana: 5, radio_km: 10, nuevos_dia: 6, extras_dia: 4, dieta: 15, eur_km: 0.26, catalogo: [] };
     indexar();
   }
   let idxCompras;
@@ -168,20 +168,41 @@
     else { nombre = partes[0].replace(/\s*\(.*\)\s*$/, '').trim(); consulta = nombre + (s.provincia ? ', ' + s.provincia : ', Comunitat Valenciana'); }
     return nombre ? { nombre, consulta } : null;
   }
+  const geomDe = () => ((db.config.find(c => c.id === 2) || {}).data || {}).geom || {};
+  // reduce un contorno a pocos puntos (sin huecos) para que el mapa sea ligero
+  function simplificar(anillo) {
+    const out = []; let ult = null;
+    for (const [ln, la] of anillo) { if (!ult || Math.hypot(la - ult[0], ln - ult[1]) > 0.0009) { ult = [+la.toFixed(4), +ln.toFixed(4)]; out.push(ult); } }
+    return out.length >= 3 ? out : null;
+  }
+  function contornos(g) {
+    if (!g) return null;
+    const polis = g.type === 'Polygon' ? [g.coordinates] : g.type === 'MultiPolygon' ? g.coordinates : null;
+    if (!polis) return null;
+    const rs = polis.map(pl => simplificar(pl[0])).filter(Boolean);
+    return rs.length ? rs.slice(0, 8) : null;
+  }
   async function prepararMapa(info) {
     const zonas = new Map();
-    for (const s of db.salones) { if (s.etiqueta !== 'prospecto') continue; const z = zonaDe(s); if (!z) continue; (zonas.get(z.nombre) || zonas.set(z.nombre, { ...z, o: {} }).get(z.nombre)); const w = zonas.get(z.nombre), k = s.owner || 'libre'; w.o[k] = (w.o[k] || 0) + 1; }
-    cfg.geo ||= {}; let n = 0; const pendientes = [...zonas.values()].filter(z => !(z.nombre in cfg.geo));
+    for (const s of db.salones) { if (s.etiqueta !== 'prospecto') continue; const z = zonaDe(s); if (!z) continue; if (!zonas.has(z.nombre)) zonas.set(z.nombre, { ...z, o: {} }); const w = zonas.get(z.nombre), k = s.owner || 'libre'; w.o[k] = (w.o[k] || 0) + 1; }
+    cfg.geo ||= {}; const geom = { ...geomDe() }; let n = 0;
+    const pendientes = [...zonas.values()].filter(z => !(z.nombre in geom));
     for (const [i, z] of pendientes.entries()) {
-      info(`Localizando zonas ${i + 1} de ${pendientes.length}: ${z.nombre}…`);
-      const r = await fetch('https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=es&viewbox=-1.6,40.9,0.7,37.7&bounded=1&q=' + encodeURIComponent(z.consulta)).then(r => r.json()).catch(() => null);
-      if (r) cfg.geo[z.nombre] = r[0] ? [+(+r[0].lat).toFixed(4), +(+r[0].lon).toFixed(4)] : null;
+      info(`Dibujando zonas ${i + 1} de ${pendientes.length}: ${z.nombre}…`);
+      const r = await fetch('https://nominatim.openstreetmap.org/search?format=jsonv2&limit=5&polygon_geojson=1&polygon_threshold=0.0006&countrycodes=es&viewbox=-1.6,40.9,0.7,37.7&bounded=1&q=' + encodeURIComponent(z.consulta)).then(r => r.json()).catch(() => null);
+      if (r) {
+        const poli = r.find(x => x.category === 'boundary' && contornos(x.geojson)) || r.find(x => contornos(x.geojson));
+        if (r[0] && !cfg.geo[z.nombre]) cfg.geo[z.nombre] = [+(+r[0].lat).toFixed(4), +(+r[0].lon).toFixed(4)];
+        if (poli) { geom[z.nombre] = contornos(poli.geojson); cfg.geo[z.nombre] = [+(+poli.lat).toFixed(4), +(+poli.lon).toFixed(4)]; } else geom[z.nombre] = null;
+      }
       await new Promise(ok => setTimeout(ok, 1100));
-      if (++n % 25 === 0) await guardar({ config: [{ id: 1, data: cfg }] });
+      if (++n % 20 === 0) await guardar({ config: [{ id: 1, data: cfg }, { id: 2, data: { geom } }] });
     }
     cfg.zonas = {};
     for (const z of zonas.values()) { const g = cfg.geo[z.nombre]; if (g) cfg.zonas[z.nombre] = { la: g[0], ln: g[1], o: z.o }; }
-    await guardar({ config: [{ id: 1, data: cfg }] });
+    for (const k of Object.keys(geom)) if (!zonas.has(k)) delete geom[k];
+    await guardar({ config: [{ id: 1, data: cfg }, { id: 2, data: { geom } }] });
+    db.config = [...db.config.filter(c => c.id !== 2), { id: 2, data: { geom } }];
     return Object.keys(cfg.zonas).length;
   }
   function vMapa() {
@@ -190,7 +211,7 @@
       <div id="leyenda" class="gris"></div></div><p class="gris" id="mapainfo"></p><div id="mapa" style="height:68vh;min-height:360px;border-radius:12px;background:#e8e6df"></div>`;
     const zonas = Object.entries(cfg.zonas || {});
     const leyenda = ['jose', 'emilio', 'libre'].map(o => `<label style="margin-right:14px"><input type="checkbox" class="fz" value="${o}" checked> <span style="display:inline-block;width:12px;height:12px;border-radius:50%;background:${COLOR[o]};vertical-align:-1px"></span> ${nombreC(o === 'libre' ? null : o)}${mis && o === mis ? ' (tú)' : ''}</label>`).join('');
-    $('#leyenda').innerHTML = leyenda;
+    $('#leyenda').innerHTML = leyenda + (admin() ? '<label><input type="checkbox" class="fz" value="pts"> Ver salones localizados (puntos)</label>' : '');
     if (admin()) $('#bmapa').onclick = async ev => {
       const b = ev.target; b.disabled = true;
       try { const n = await prepararMapa(t => $('#mapainfo').textContent = t); vMapa(); $('#mapainfo').textContent = `Hecho: ${n} zonas en el mapa.`; return; } catch (e) { $('#mapainfo').textContent = 'Se ha parado: ' + e.message; }
@@ -201,14 +222,18 @@
       if (!$('#mapa')) return;
       const mapa = Lf.map('mapa').setView([39.45, -0.55], 8);
       Lf.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 18, attribution: '© OpenStreetMap' }).addTo(mapa);
-      const capas = { jose: Lf.layerGroup(), emilio: Lf.layerGroup(), libre: Lf.layerGroup() }, ptos = [];
+      const capas = { jose: Lf.layerGroup(), emilio: Lf.layerGroup(), libre: Lf.layerGroup(), pts: null }, ptos = [];
+      const geom = geomDe();
       for (const [nombre, z] of zonas) {
         const dom = Object.entries(z.o).filter(([k]) => k !== 'libre').sort((a, b) => b[1] - a[1])[0], dueno = dom ? dom[0] : 'libre', n = Object.values(z.o).reduce((a, b) => a + b, 0);
-        const c = Lf.circle([z.la, z.ln], { radius: 1800 + Math.sqrt(n) * 650, color: colorDe(dueno), weight: 1, fillColor: colorDe(dueno), fillOpacity: dueno === 'libre' ? 0.18 : 0.38 });
+        const col = colorDe(dueno), general = nombre === 'València', estilo = general ? { color: '#6b756b', weight: 1.5, fill: false, dashArray: '6 6' } : { color: col, weight: 1.5, fillColor: col, fillOpacity: dueno === 'libre' ? 0.12 : 0.5 }, anillos = geom[nombre];
+        const c = anillos ? Lf.polygon(anillos, estilo) : Lf.circle([z.la, z.ln], { ...estilo, radius: 1200 + Math.sqrt(n) * 300, dashArray: '4 4' });   // sin contorno en el mapa: círculo discontinuo
         const reparto = admin() ? '<br>' + Object.entries(z.o).map(([k, v]) => `${nombreC(k === 'libre' ? null : k)}: ${v}`).join(' · ') : '';
         c.bindPopup(`<b>${esc(nombre)}</b><br>${dueno === 'libre' ? 'Sin asignar' : 'Zona de ' + esc(nombreC(dueno))}${reparto}`);
         (capas[dueno] || (capas[dueno] = Lf.layerGroup())).addLayer(c); ptos.push([z.la, z.ln]);
       }
+      // dirección: cada salón ya localizado, para ver las calles
+      if (admin()) { const pts = Lf.layerGroup(); for (const sl of db.salones) if (sl.lat != null && sl.etiqueta === 'prospecto') Lf.circleMarker([sl.lat, sl.lng], { radius: 3, weight: 0, fillOpacity: 0.9, fillColor: colorDe(sl.owner || 'libre') }).bindPopup(`<b>${esc(sl.nombre)}</b><br>${esc(sl.direccion || '')}`).addTo(pts); capas.pts = pts; }
       // el comercial ve además los salones de su ruta de hoy, si ya están localizados
       if (mis) {
         const cc = L.ciclo(hoy(), cfg), b = bloquesDe(mis)[cc.semana - 1], r = b && db.rutas.find(x => x.bloque === b.id && x.dia === Math.min(cc.diaSemana, cfg.dias_semana || 5));
