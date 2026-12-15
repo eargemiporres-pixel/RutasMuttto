@@ -12,7 +12,7 @@
   let yo, db, cfg;
   const LOGO = window.__LOGO__ || 'assets/logo-muttto.png';
   const marca = `<img class="logo-g" src="${LOGO}" alt="muttto · the beauty lab"><h1>Rutas comerciales</h1>`;
-  const VISTAS = { admin: ['panel', 'ruta', 'salones', 'mapa', 'clientes', 'ajustes'], comercial: ['ruta', 'salones', 'mapa', 'clientes', 'guion'] };
+  const VISTAS = { admin: ['panel', 'comerciales', 'ruta', 'salones', 'mapa', 'clientes', 'ajustes'], comercial: ['ruta', 'salones', 'mapa', 'clientes', 'guion'] };
   /* Enlaces directos: #panel, #ruta, #salones… y, solo en modo prueba, ?soy=emilio|jose|direccion */
   const pedida = () => { const v = location.hash.slice(1); return VISTAS[yo.rol]?.includes(v) ? v : null; };
   const ponerHash = () => { if (location.hash !== '#' + ui.vista) history.replaceState(null, '', location.pathname + location.search + '#' + ui.vista); };
@@ -132,13 +132,13 @@
   /* ---------- marco ---------- */
   function pintar() {
     const menu = admin()
-      ? [['panel', 'Panel'], ['ruta', 'Rutas'], ['salones', 'Salones'], ['mapa', 'Mapa'], ['clientes', 'Clientes'], ['ajustes', 'Ajustes']]
+      ? [['panel', 'Panel'], ['comerciales', 'Comerciales'], ['ruta', 'Rutas'], ['salones', 'Salones'], ['mapa', 'Mapa'], ['clientes', 'Clientes'], ['ajustes', 'Ajustes']]
       : [['ruta', 'Mi ruta'], ['salones', 'Mis salones'], ['mapa', 'Mapa'], ['clientes', 'Mis clientes'], ['guion', 'Guion']];
     ponerHash();
     $('#app').innerHTML = `<header><img class="logo" src="${LOGO}" alt="muttto"><nav>${menu.map(([v, t]) => `<button data-a="vista" data-v="${v}" class="${ui.vista === v ? 'on' : ''}">${t}</button>`).join('')}</nav>
       <button class="quien" data-a="salir" title="Salir">${esc(admin() ? 'Dirección' : nombreC(yo.comercial))} ⎋</button></header>
       ${Store.nube ? '' : '<div class="banda">Modo prueba · los cambios solo se guardan en este dispositivo</div>'}<main id="main"></main>`;
-    ({ ruta: vRuta, salones: vSalones, mapa: vMapa, clientes: vClientes, guion: vGuion, panel: vPanel, ajustes: vAjustes })[ui.vista]();
+    ({ ruta: vRuta, salones: vSalones, mapa: vMapa, comerciales: vComerciales, clientes: vClientes, guion: vGuion, panel: vPanel, ajustes: vAjustes })[ui.vista]();
   }
   const nombreC = c => c ? c[0].toUpperCase() + c.slice(1) : 'Sin asignar';
   const comerciales = () => ['emilio', 'jose', ...new Set(db.salones.map(s => s.owner).filter(o => o && o !== 'emilio' && o !== 'jose'))];
@@ -338,6 +338,37 @@
     return pend.length ? `<details class="citas"><summary>Contactos pendientes (${pend.length})</summary>${pend.map(v => `<div class="fila"><div><button class="nombre" data-a="ficha" data-id="${esc(v.salon_id)}">${esc(db.byId.get(v.salon_id).nombre)}</button><div class="gris">Para el ${fechaES(v.proxima)} · ${esc(v.observaciones)}</div></div></div>`).join('')}</details>` : '';
   }
 
+
+  /* ---------- panel por comercial (dirección): qué ofertas, a quién y en qué estado ---------- */
+  const ESTADOS_OF = [['ofrecido', 'Ofrecido'], ['vendido', 'Vendido (pedido hecho)'], ['pagado', 'Pagado (comprado)'], ['realizado', 'Hecho / asistió'], ['rechazado', 'No le interesa']];
+  function vComerciales() {
+    const [desde, hasta] = rango(), cs = comerciales(), sel = ui.vcom || '';
+    const quien = sel ? [sel] : cs, f = ui.fof || '';
+    const R = quien.map(c => ({ c, r: L.resumen(db, c, desde, hasta, cfg) }));
+    const ofs = db.ofertas.filter(o => (!sel || o.owner === sel) && o.fecha >= desde && o.fecha <= hasta && (!f || (f === 'cobrar' ? (o.estado === 'vendido' || o.estado === 'realizado') : o.estado === f)))
+      .map(o => ({ o, s: db.byId.get(o.salon_id) })).filter(x => x.s)
+      .sort((a, b) => b.o.fecha.localeCompare(a.o.fecha) || a.s.nombre.localeCompare(b.s.nombre));
+    const total = ofs.reduce((t, x) => t + +x.o.importe, 0);
+    const nombreP = k => (cfg.catalogo.find(x => x[0] === k) || [0, k])[1];
+    const sinCobrar = ofs.filter(x => x.o.estado === 'vendido' || x.o.estado === 'realizado').length;
+    $('#main').innerHTML = `<div class="filtros">
+      <label>Comercial<select data-c="vcom"><option value="">Todos</option>${cs.map(c => `<option value="${c}" ${c === sel ? 'selected' : ''}>${nombreC(c)}</option>`).join('')}</select></label>
+      <label>Periodo<select data-c="periodo">${[['semana', 'Esta semana'], ['ciclo', 'Este ciclo'], ['mes', 'Este mes'], ['año', 'Este año'], ['todo', 'Todo']].map(([k, t]) => `<option value="${k}" ${ui.periodo === k ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
+      <label>Estado<select data-c="fof"><option value="">Todos</option><option value="cobrar" ${f === 'cobrar' ? 'selected' : ''}>Pendiente de cobro</option>${ESTADOS_OF.map(([k, t]) => `<option value="${k}" ${f === k ? 'selected' : ''}>${t}</option>`).join('')}</select></label></div>
+      <section><h3>Resumen del periodo</h3><div class="scroll"><table><thead><tr><th>Comercial</th><th class="n">Visitas</th><th class="n">Reuniones</th><th class="n">Clientes nuevos</th><th class="n">Ofrecido</th><th class="n">Vendido</th><th class="n">Pagado</th><th class="n">Pendiente de cobro</th></tr></thead><tbody>
+        ${R.map(({ c, r }) => `<tr><th>${nombreC(c)}</th><td class="n">${nf(r.visitas)}</td><td class="n">${nf(r.reuniones)}</td><td class="n">${nf(r.altas)}</td><td class="n">${eur(r.ofrecido)}</td><td class="n">${eur(r.vendido)}</td><td class="n">${eur(r.pagado)}</td><td class="n"><b>${eur(r.porCobrar)}</b></td></tr>`).join('')}</tbody></table></div></section>
+      <section><h3>Ofertas y pedidos (${ofs.length}) · ${eur(total)}${f === 'cobrar' || sinCobrar ? ` · ${sinCobrar} sin cobrar` : ''}</h3>
+        ${ofs.length ? `<div class="scroll"><table><thead><tr><th>Fecha</th><th>Comercial</th><th>Salón</th><th>Dónde</th><th>Producto</th><th class="n">Importe</th><th>Estado</th></tr></thead><tbody>
+        ${ofs.map(({ o, s }) => `<tr><td>${fechaES(o.fecha)}</td><td>${nombreC(o.owner)}</td>
+          <th><div class="fnombre">${chip(s)}<button class="nombre" data-a="ficha" data-id="${esc(s.id)}">${esc(s.nombre)}</button></div><div class="gris">${esc(L.ETIQUETAS[s.etiqueta] || '')}${s.telefono ? ' · ' + esc(s.telefono) : ''}</div></th>
+          <td>${esc(s.municipio || '')}<div class="gris">${esc(s.direccion || '')}</div><a target="_blank" rel="noopener" href="${esc(/^https:\/\/www\.google\.com\/maps\//.test(s.maps) ? s.maps : 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(s.nombre + ', ' + (s.direccion || s.municipio || '')))}">Ver en Maps</a></td>
+          <td>${esc(nombreP(o.producto))}${o.nota ? `<div class="gris">${esc(o.nota)}</div>` : ''}</td><td class="n">${eur(o.importe)}</td>
+          <td><select data-of2="${esc(o.id)}">${ESTADOS_OF.map(([k, t]) => `<option value="${k}" ${o.estado === k ? 'selected' : ''}>${t}</option>`).join('')}</select></td></tr>`).join('')}</tbody></table></div>` : '<p class="vacio">No hay ofertas con estos filtros.</p>'}
+        <p class="gris">Cambia el estado desde aquí (por ejemplo a «Pagado» cuando cobren) o abre la ficha del salón.</p></section>`;
+    document.querySelectorAll('[data-of2]').forEach(sel2 => sel2.onchange = async () => {
+      const o = db.ofertas.find(x => x.id === sel2.dataset.of2); o.estado = sel2.value; await guardar({ ofertas: [o] }); aviso('Estado actualizado'); vComerciales();
+    });
+  }
   /* ---------- clasificación del salón (criterio de los dossiers) ---------- */
   const CLASES = { A: ['#1f7a4d', '3+ estilistas y ticket ≤ 50 €'], B: ['#2f8f6b', '3+ estilistas'], C: ['#2f6fa8', 'Ticket ≤ 50 €'], D: ['#8a8f8a', 'Sustituta (siguiente prioridad por reseñas)'], E: ['#a98a3d', 'Reseñas medias (100-299)'], F: ['#a56f5c', 'Pocas reseñas o sin datos'] };
   function clase(s) {   // los salones del listado general no traen letra de los PDF: se calcula con el mismo criterio
@@ -713,7 +744,7 @@
     const dormidos = db.salones.filter(s => s.etiqueta !== 'prospecto').map(s => ({ s, ult: (idxCompras.get(s.id) || []).reduce((m, c) => c.mes > m ? c.mes : m, '') })).filter(x => x.ult && x.ult < limite);
     const huerfanas = db.rutas.filter(r => !db.bloques.some(b => b.id === r.bloque)).length;
     $('#main').innerHTML = (huerfanas ? `<p class="aviso-datos" style="background:#fde8e4;padding:10px;border-radius:8px"><b>Datos mezclados:</b> ${huerfanas} rutas no tienen semana. Se cargó el fichero sin vaciar antes las tablas: ejecuta <code>migracion-2-rutas-20.sql</code> en Supabase y vuelve a cargar el fichero de datos.</p>` : '') + `<div class="filtros"><label>Periodo<select data-c="periodo">${[['semana', 'Esta semana'], ['ciclo', 'Este ciclo'], ['mes', 'Este mes'], ['año', 'Este año'], ['todo', 'Todo']].map(([k, t]) => `<option value="${k}" ${ui.periodo === k ? 'selected' : ''}>${t}</option>`).join('')}</select></label><span class="gris">${ui.periodo === 'todo' ? '' : (ui.periodo === 'ciclo' && L.ciclo(hoy(), cfg).numero === 1 ? 'Hasta el ' : fechaES(desde) + ' – ') + fechaES(hasta)}</span></div>
-      <div class="kpis"><div><span>Visitas</span><b>${nf(T.visitas)}</b></div><div><span>Reuniones agendadas</span><b>${nf(T.reuniones)}</b></div><div><span>Clientes nuevos</span><b>${nf(T.altas)}</b></div><div><span>Vendido (CRM)</span><b>${eur(T.vendido)}</b></div><div><span>Pagado (comprado)</span><b>${eur(T.pagado)}</b></div><div><span>Pendiente de respuesta</span><b>${eur(T.pendiente)}</b></div><div><span>Gasto de calle</span><b>${eur(T.gasto)}</b></div></div>
+      <div class="kpis"><div><span>Visitas</span><b>${nf(T.visitas)}</b></div><div><span>Reuniones agendadas</span><b>${nf(T.reuniones)}</b></div><div><span>Clientes nuevos</span><b>${nf(T.altas)}</b></div><div><span>Vendido (CRM)</span><b>${eur(T.vendido)}</b></div><div><span>Pagado (comprado)</span><b>${eur(T.pagado)}</b></div><div><span>Pendiente de cobro</span><b>${eur(T.porCobrar)}</b><button class="btn mini" data-a="vercobros">Ver cuáles</button></div><div><span>Pendiente de respuesta</span><b>${eur(T.pendiente)}</b></div><div><span>Gasto de calle</span><b>${eur(T.gasto)}</b></div></div>
       <section><h3>Tracker diario (Google Sheet)</h3>${trackerTabla(desde, hasta)}</section>
       <section><h3>Actividad por comercial</h3>${tabla([['Visitas realizadas', r => r.visitas], ['· salones conocidos', r => r.conocidos], ['· salones no conocidos', r => r.noConocidos], ['Atendidas', r => r.atendidas], ['No atendidas', r => r.porResultado.N || 0], ['En seguimiento', r => r.porResultado.S || 0], ['Reuniones agendadas', r => r.reuniones], ['Primer pedido / clientes nuevos', r => r.altas], ['Campañas presentadas', r => r.campanasPresentadas], ['Campañas vendidas', r => r.campanasVendidas], ['Descartados', r => r.porResultado.X || 0], ['No contactar', r => r.porResultado.NC || 0]])}</section>
       <section><h3>Oportunidades (hoy)</h3>${tabla([['Abiertas (seguimiento y reunión)', r => r.abiertas], ['Por abrir (sin visitar)', r => r.porAbrir], ['Clientes activos', r => r.clientesActivos]])}</section>
@@ -847,6 +878,7 @@
     },
     mas: () => { ui.pag++; ui.relista(); },
     repartir,
+    vercobros: () => { ui.vcom = ''; ui.fof = 'cobrar'; ui.vista = 'comerciales'; pintar(); },
     irruta: b => { const r = db.rutas.find(x => x.id === b.dataset.r); ui.comercial = r.owner; ui.semana = (db.bloques.find(x => x.id === r.bloque) || { orden: 1 }).orden; ui.dia = r.dia; ui.vista = 'ruta'; pintar(); },
     adelantar: b => adelantar(b.dataset.id),
     kmrutas: async b => {
