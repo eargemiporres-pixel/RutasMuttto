@@ -254,6 +254,11 @@ def mun_de_dir(d):
     return mun_norm(p[-1]) if p else ''
 def tel9(t): return re.sub(r'\D', '', t or '')[-9:]
 
+def clase_csv(trab, ticket, cumple):
+    """Mismo criterio que los dossiers: A 3+ estilistas y ticket ≤ 50 €; B 3+ estilistas; C ticket ≤ 50 €; D el resto."""
+    t = (trab or 0) >= 3 or str(cumple).startswith('Sí'); b = ticket is not None and ticket <= 50
+    return 'A' if t and b else 'B' if t else 'C' if b else 'D'
+
 def integrar_csv(ruta, salones, por_id):
     import csv, collections
     R = list(csv.DictReader(open(ruta, encoding='utf-8-sig')))
@@ -285,7 +290,7 @@ def integrar_csv(ruta, salones, por_id):
         s = dict(id='x%04d' % (k + 1), owner=None, nombre=r['Nombre completo'].strip(), municipio=mun, barrio=r['Barrio/zona'].strip() or None, comarca=com,
             provincia=r['Provincia'].strip(), cp=cp, direccion=r['Dirección completa'].strip(), telefono=tel or None, email=email,
             instagram=r['Instagram (@usuario)'].strip() or None, web=r['Web'].strip() or None, tipo=r['Tipo de negocio'].strip(), servicios=r['Servicios típicos'].strip() or None,
-            prio='B' if r['Cumple 3+'].startswith('Sí') else 'D', trabajadores=fnum(r['Nº trabajadores estimado']), ticket=fnum(r['Ticket medio (€)']),
+            prio=clase_csv(fnum(r['Nº trabajadores estimado']), fnum(r['Ticket medio (€)']), r['Cumple 3+']), trabajadores=fnum(r['Nº trabajadores estimado']), ticket=fnum(r['Ticket medio (€)']),
             pct_no_rent=(round(100 * fnum(r['% servicios no rentables'])) if fnum(r['% servicios no rentables']) is not None else None),
             coste_min=fnum(r['Coste por minuto medio (€)']), valoracion=val, resenas=int(fnum(r['Reseñas Google']) or fnum(r['Nº reseñas Treatwell']) or 0) or None,
             etiqueta='prospecto', estado='pendiente', cliente={}, geo_ok=False, maps=None, notas=None, _mun=m,

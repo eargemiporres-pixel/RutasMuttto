@@ -99,3 +99,9 @@ body.arrastrando-ya { user-select:none; -webkit-user-select:none; }
 .pista { margin:0 0 8px; }
 .resumen h2 { margin:0 0 2px; font-size:19px; }
 @media (min-width:1000px) { .kcol { flex:1 0 205px; } }
+
+/* clasificación del salón junto al nombre */
+.fnombre { display:flex; align-items:center; gap:8px; }
+.clase { flex:none; min-width:30px; height:30px; padding:0 6px; display:inline-flex; align-items:center; justify-content:center; border-radius:8px; color:#fff; font-weight:700; font-size:16px; }
+h2.fnombre .clase { min-width:36px; height:36px; font-size:19px; }
+.fnombre .nombre { text-align:left; }

@@ -338,13 +338,21 @@
     return pend.length ? `<details class="citas"><summary>Contactos pendientes (${pend.length})</summary>${pend.map(v => `<div class="fila"><div><button class="nombre" data-a="ficha" data-id="${esc(v.salon_id)}">${esc(db.byId.get(v.salon_id).nombre)}</button><div class="gris">Para el ${fechaES(v.proxima)} · ${esc(v.observaciones)}</div></div></div>`).join('')}</details>` : '';
   }
 
+  /* ---------- clasificación del salón (criterio de los dossiers) ---------- */
+  const CLASES = { A: ['#1f7a4d', '3+ estilistas y ticket ≤ 50 €'], B: ['#2f8f6b', '3+ estilistas'], C: ['#2f6fa8', 'Ticket ≤ 50 €'], D: ['#8a8f8a', 'Sustituta (siguiente prioridad por reseñas)'], E: ['#a98a3d', 'Reseñas medias (100-299)'], F: ['#a56f5c', 'Pocas reseñas o sin datos'] };
+  function clase(s) {   // los salones del listado general no traen letra de los PDF: se calcula con el mismo criterio
+    if (!/^(x|h-)/.test(s.id)) return s.prio || '';
+    const t = +s.trabajadores >= 3, b = s.ticket != null && +s.ticket <= 50;
+    return t && b ? 'A' : t ? 'B' : b ? 'C' : 'D';
+  }
+  const chip = s => { const c = clase(s), d = CLASES[c]; return c ? `<span class="clase" style="background:${d ? d[0] : '#8a8f8a'}" title="${esc(d ? 'Clasificación ' + c + ': ' + d[1] : 'Clasificación ' + c)}">${esc(c)}</span>` : ''; };
   function tarjeta(e, col, c) {
     const s = db.byId.get(e.salon_id), v = L.visitasDe(db, s.id)[0], racha = L.rachaS(db, s.id);
     const etq = L.esCliente(s) ? `<span class="tag cli">${s.etiqueta === 'cliente_viaje' ? 'Viaje del Estilista' : 'Cliente activo'}</span>`
       : `<span class="tag ${e.tipo}">${e.tipo === 'nuevo' ? 'Nuevo' : 'Extra'}</span>`;
     return `<article class="card kcard" data-sid="${esc(s.id)}" data-eid="${esc(e.id)}">
-      <div class="top"><button class="asa" aria-label="Arrastrar" title="Arrastra a otra columna">⠿</button>${etq}<span class="tag">${esc(s.prio || '–')}</span>${e.origen === 'sustituto' ? '<span class="tag sus">Sustituto</span>' : ''}${col === 'porvisitar' && v && (v.resultado === 'S' || v.resultado === 'N') ? '<span class="tag seg">Vuelve</span>' : ''}${!s.owner ? '' : ''}</div>
-      <button class="nombre" data-a="ficha" data-id="${esc(s.id)}">${esc(s.nombre)}</button>
+      <div class="top"><button class="asa" aria-label="Arrastrar" title="Arrastra a otra columna">⠿</button>${etq}${e.origen === 'sustituto' ? '<span class="tag sus">Sustituto</span>' : ''}${col === 'porvisitar' && v && (v.resultado === 'S' || v.resultado === 'N') ? '<span class="tag seg">Vuelve</span>' : ''}${!s.owner ? '' : ''}</div>
+      <div class="fnombre">${chip(s)}<button class="nombre" data-a="ficha" data-id="${esc(s.id)}">${esc(s.nombre)}</button></div>
       <div class="gris">${esc(s.direccion || s.municipio || 'Sin dirección')}</div>
       ${v ? `<div class="ult">${fechaES(v.fecha)} · ${L.RESULTADOS[v.resultado]?.txt || ''}${v.observaciones ? ': ' + esc(v.observaciones) : ''}</div>` : ''}
       ${v?.proxima ? `<div class="gris">Próximo contacto: ${fechaES(v.proxima)}</div>` : ''}
@@ -370,7 +378,7 @@
       const d = document.createElement('div'); d.className = 'of';
       d.innerHTML = `<label>Producto o servicio<select class="op"><option value="">Nada</option>${cfg.catalogo.map(([k, t]) => `<option value="${k}">${esc(t)}</option>`).join('')}</select></label>
         <div class="dos"><label>Importe (€)<input class="oi" type="number" step="0.01" min="0"></label>
-        <label>Resultado<select class="oe"><option value="ofrecido">Ofrecido</option><option value="vendido">Vendido</option><option value="rechazado">No le interesa</option></select></label></div>`;
+        <label>Resultado<select class="oe"><option value="ofrecido">Ofrecido</option><option value="vendido">Vendido (pedido hecho)</option><option value="pagado">Pagado</option><option value="rechazado">No le interesa</option></select></label></div>`;
       d.querySelector('.op').onchange = e => { const it = cfg.catalogo.find(x => x[0] === e.target.value); d.querySelector('.oi').value = it && it[2] ? it[2] : ''; };
       $('#ofs').appendChild(d);
     };
@@ -510,11 +518,13 @@
   const GRUPOS = [['viaje', 'Viaje'], ['tecna', 'Tecna'], ['campanas', 'Campañas'], ['mesauda', 'Mesauda'], ['yukiro', 'Yukiro'], ['mobiliario', 'Mobiliario / interiorismo'], ['form_italia', 'Formación Italia'], ['form_interna', 'Formación muttto'], ['form_yukiro', 'Formación Yukiro'], ['prueba_color', 'Prueba de color'], ['vibbro', 'La Vibbro']];
   const grupoLinea = l => l === 'Mesauda' ? 'mesauda' : /Yukiro/.test(l) ? 'yukiro' : /Mobiliario|Interiorismo|Iluminación/.test(l) ? 'mobiliario' : /campaña/i.test(l) ? 'campanas' : /Vibbro/.test(l) ? 'vibbro' : /Formación|formación/.test(l) ? 'form_interna' : /Organic|Otros|Publicidad|Branding|Sin clasificar/.test(l) ? null : 'tecna';
   const grupoOferta = p => p.startsWith('viaje') ? 'viaje' : p.startsWith('campana') ? 'campanas' : p === 'pedido_tecna' ? 'tecna' : p === 'interiorismo' ? 'mobiliario' : p;
+  const CERRADA = o => ['vendido', 'realizado', 'pagado'].includes(o.estado);
+  const pagadoDe = (sid, desde) => db.ofertas.filter(o => o.salon_id === sid && o.estado === 'pagado' && (!desde || o.fecha.slice(0, 7) >= desde)).reduce((t, o) => t + +o.importe, 0);
   function productosDe(s, ofertasPor) {
     const g = new Set();
     if (s.etiqueta === 'cliente_viaje') g.add('viaje');
     for (const c of idxCompras.get(s.id) || []) { const x = grupoLinea(c.linea); if (x) g.add(x); }
-    for (const o of ofertasPor.get(s.id) || []) if (o.estado === 'vendido' || o.estado === 'realizado') g.add(grupoOferta(o.producto));
+    for (const o of ofertasPor.get(s.id) || []) if (CERRADA(o)) g.add(grupoOferta(o.producto));
     return g;
   }
   const porSalon = filas => filas.reduce((m, x) => (m.get(x.salon_id) || m.set(x.salon_id, []).get(x.salon_id)).push(x) && m, new Map());
@@ -536,10 +546,10 @@
       const q = L.norm(ui.q.trim());
       const res = db.salones.filter(s => (admin() || s.owner === yo.comercial) && (ui.fRuta !== 'hoy' || admin() || hoyRuta.has(s.id)) && (!ui.fEtq || s.etiqueta === ui.fEtq) && (!ui.fEst || s.estado === ui.fEst) && (!ui.fOwn || (ui.fOwn === '-' ? !s.owner : s.owner === ui.fOwn)) &&
         (!q || L.norm(`${s.nombre} ${s.direccion} ${s.municipio} ${s.telefono}`).includes(q)))
-          .sort((a, b) => hoyRuta.size ? [...hoyRuta.keys()].indexOf(a.id) - [...hoyRuta.keys()].indexOf(b.id) : (a.prio || 'Z').localeCompare(b.prio || 'Z') || a.nombre.localeCompare(b.nombre));
+          .sort((a, b) => hoyRuta.size ? [...hoyRuta.keys()].indexOf(a.id) - [...hoyRuta.keys()].indexOf(b.id) : (clase(a) || 'Z').localeCompare(clase(b) || 'Z') || a.nombre.localeCompare(b.nombre));
       const ver = res.slice(0, ui.pag * 60);
-      $('#lista').innerHTML = `<p class="gris">${nf(res.length)} salones</p><div class="rejilla">${ver.map(s => `<article class="card"><div class="top"><span class="tag">${esc(s.prio || '–')}</span>${hoyRuta.has(s.id) ? `<span class="tag" style="background:#e6efe4">Hoy: ${esc((L.KCOLS.find(k => k[0] === hoyRuta.get(s.id)) || [0, ''])[1])}</span>` : ''}<span class="tag">${esc(L.ESTADOS[s.estado])}</span>${s.etiqueta !== 'prospecto' ? `<span class="tag cli">${esc(L.ETIQUETAS[s.etiqueta])}</span>` : ''}</div>
-        <button class="nombre" data-a="ficha" data-id="${esc(s.id)}">${esc(s.nombre)}</button><div class="gris">${esc(s.municipio || 'Sin dirección')}${s.ticket ? ' · ticket ' + nf(s.ticket) + ' €' : ''}${admin() ? ' · ' + nombreC(s.owner) : ''}</div></article>`).join('')}</div>
+      $('#lista').innerHTML = `<p class="gris">${nf(res.length)} salones</p><div class="rejilla">${ver.map(s => `<article class="card"><div class="top">${hoyRuta.has(s.id) ? `<span class="tag" style="background:#e6efe4">Hoy: ${esc((L.KCOLS.find(k => k[0] === hoyRuta.get(s.id)) || [0, ''])[1])}</span>` : ''}<span class="tag">${esc(L.ESTADOS[s.estado])}</span>${s.etiqueta !== 'prospecto' ? `<span class="tag cli">${esc(L.ETIQUETAS[s.etiqueta])}</span>` : ''}</div>
+        <div class="fnombre">${chip(s)}<button class="nombre" data-a="ficha" data-id="${esc(s.id)}">${esc(s.nombre)}</button></div><div class="gris">${esc(s.municipio || 'Sin dirección')}${s.ticket ? ' · ticket ' + nf(s.ticket) + ' €' : ''}${admin() ? ' · ' + nombreC(s.owner) : ''}</div></article>`).join('')}</div>
         ${res.length > ver.length ? '<button class="btn grande" data-a="mas">Ver más</button>' : ''}`;
     };
     $('#q').oninput = e => { ui.q = e.target.value; ui.pag = 1; lista(); };
@@ -549,8 +559,8 @@
   function vClientes() {
     const ofertasPor = porSalon(db.ofertas);
     const desde3 = L.iso(L.dia(hoy()) - 92).slice(0, 7);
-    let cli = db.salones.filter(s => (admin() || s.owner === yo.comercial) && (s.etiqueta !== 'prospecto') || (ofertasPor.get(s.id) || []).some(o => o.estado === 'vendido'))
-      .map(s => { const cs = idxCompras.get(s.id) || []; return { s, g: productosDe(s, ofertasPor), total: cs.reduce((t, c) => t + +c.importe, 0), ult3: cs.filter(c => c.mes >= desde3).reduce((t, c) => t + +c.importe, 0), ult: cs.reduce((m, c) => c.mes > m ? c.mes : m, '') }; });
+    let cli = db.salones.filter(s => (admin() || s.owner === yo.comercial) && (s.etiqueta !== 'prospecto') || (ofertasPor.get(s.id) || []).some(CERRADA))
+      .map(s => { const cs = idxCompras.get(s.id) || []; return { s, g: productosDe(s, ofertasPor), total: cs.reduce((t, c) => t + +c.importe, 0) + pagadoDe(s.id), ult3: cs.filter(c => c.mes >= desde3).reduce((t, c) => t + +c.importe, 0) + pagadoDe(s.id, desde3), ult: [...cs.map(c => c.mes), ...db.ofertas.filter(o => o.salon_id === s.id && o.estado === 'pagado').map(o => o.fecha.slice(0, 7))].reduce((m, c) => c > m ? c : m, '') }; });
     if (ui.cprod) cli = cli.filter(x => x.g.has(ui.cprod));
     cli.sort((a, b) => b.ult3 - a.ult3 || b.total - a.total || a.s.nombre.localeCompare(b.s.nombre));
     $('#main').innerHTML = `<div class="filtros"><select data-c="cprod">${opc(GRUPOS, ui.cprod, 'Han comprado: cualquier cosa')}</select><span class="gris">${cli.length} clientes</span>
@@ -580,15 +590,16 @@
     const enRutas = db.ruta_salones.filter(e => e.salon_id === sid && e.activo && e.tipo !== 'banquillo').map(e => db.rutas.find(r => r.id === e.ruta_id)).filter(Boolean);
     const rutasPosibles = db.rutas.filter(r => r.owner === s.owner).sort((a, b) => a.bloque.localeCompare(b.bloque) || a.dia - b.dia);
     const semanaDe = r => db.bloques.find(b => b.id === r.bloque);
-    modal(`<h2>${esc(s.nombre)}</h2>
-      <div class="top"><span class="tag">${esc(s.prio || '–')}</span><span class="tag">${esc(L.ESTADOS[s.estado])}</span><span class="tag ${L.esCliente(s) ? 'cli' : ''}">${esc(L.ETIQUETAS[s.etiqueta])}</span></div>
+    modal(`<h2 class="fnombre">${chip(s)}${esc(s.nombre)}</h2>
+      ${clase(s) ? `<p class="gris">Clasificación ${esc(clase(s))}${CLASES[clase(s)] ? ' · ' + esc(CLASES[clase(s)][1]) : ''}</p>` : ''}
+      <div class="top"><span class="tag">${esc(L.ESTADOS[s.estado])}</span><span class="tag ${L.esCliente(s) ? 'cli' : ''}">${esc(L.ETIQUETAS[s.etiqueta])}</span></div>
       <p class="gris">${esc(s.direccion || s.municipio || 'Sin dirección')}</p>
       <div class="acciones"><button class="btn pri" data-a="visita" data-id="${esc(sid)}">Registrar visita</button>
         ${s.telefono && /\d/.test(s.telefono) ? `<a class="btn" href="tel:${esc(s.telefono.replace(/[^\d+]/g, ''))}">Llamar</a>` : ''}
         <a class="btn" target="_blank" rel="noopener" href="${esc(/^https:\/\/www\.google\.com\/maps\//.test(s.maps) ? s.maps : 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(s.nombre + ', ' + (s.direccion || s.municipio || '')))}">Ubicación</a>
         ${s.instagram && s.instagram.startsWith('@') ? `<a class="btn" target="_blank" rel="noopener" href="https://www.instagram.com/${encodeURIComponent(s.instagram.slice(1))}/">Instagram</a>` : ''}</div>
       <div class="kpis"><div><span>Ticket medio</span><b>${s.ticket ? nf(s.ticket, 2) + ' €' : '—'}</b></div><div><span>Colaboradores</span><b>${s.trabajadores ?? '—'}</b></div>
-        <div><span>Comprado</span><b>${eur(compras.reduce((t, c) => t + +c.importe, 0))}</b></div><div><span>Ofrecido desde el CRM</span><b>${eur(ofertas.reduce((t, o) => t + +o.importe, 0))}</b></div></div>
+        <div><span>Comprado (pagado)</span><b>${eur(compras.reduce((t, c) => t + +c.importe, 0) + pagadoDe(sid))}</b></div><div><span>Vendido sin cobrar</span><b>${eur(ofertas.filter(o => o.estado === 'vendido' || o.estado === 'realizado').reduce((t, o) => t + +o.importe, 0))}</b></div><div><span>Ofrecido en total</span><b>${eur(ofertas.reduce((t, o) => t + +o.importe, 0))}</b></div></div>
       <p class="gris">${enRutas.length ? 'En ruta: ' + enRutas.map(r => `${esc(semanaDe(r)?.nombre)} · Día ${r.dia}`).join(', ') : 'No está en ninguna ruta.'}</p>
       ${rutasPosibles.length ? `<div class="dos"><select id="aruta">${rutasPosibles.map(r => `<option value="${r.id}">Semana ${semanaDe(r)?.orden} · Día ${r.dia} · ${esc(r.zona)}</option>`).join('')}</select><button class="btn" id="baruta">Añadir a esa ruta</button></div>` : ''}
 
@@ -596,10 +607,10 @@
         ${visitas.map(v => `<div class="fila"><div><b>${fechaES(v.fecha)} · ${L.RESULTADOS[v.resultado]?.txt || ''}</b><div>${esc(v.observaciones)}</div>${v.proxima ? `<div class="gris">Próximo contacto: ${fechaES(v.proxima)}</div>` : ''}</div></div>`).join('') || '<p class="vacio">Todavía sin visitas.</p>'}</details>
 
       <details open><summary>Ofertas y ventas (${ofertas.length})</summary>
-        ${(() => { const v = [...new Set(ofertas.filter(o => o.estado === 'vendido' || o.estado === 'realizado').map(o => cfg.catalogo.find(x => x[0] === o.producto)?.[1] || o.producto))]; return v.length ? `<p><b>Servicios contratados (${v.length}):</b> ${v.map(esc).join(' · ')}</p>` : ''; })()}
+        ${(() => { const v = [...new Set(ofertas.filter(CERRADA).map(o => cfg.catalogo.find(x => x[0] === o.producto)?.[1] || o.producto))]; return v.length ? `<p><b>Servicios contratados (${v.length}):</b> ${v.map(esc).join(' · ')}</p>` : ''; })()}
         ${ofertas.map(o => `<div class="fila"><div><b>${esc(cfg.catalogo.find(x => x[0] === o.producto)?.[1] || o.producto)}</b><div class="gris">${fechaES(o.fecha)} · ${eur(o.importe)}${o.nota ? ' · ' + esc(o.nota) : ''}</div></div>
-          <select data-oferta="${esc(o.id)}">${[['ofrecido', 'Ofrecido'], ['vendido', 'Vendido'], ['realizado', 'Hecho / asistió'], ['rechazado', 'No le interesa']].map(([k, t]) => `<option value="${k}" ${o.estado === k ? 'selected' : ''}>${t}</option>`).join('')}</select></div>`).join('')}
-        <form id="fo" class="linea"><select name="producto" required>${cfg.catalogo.map(([k, t]) => `<option value="${k}">${esc(t)}</option>`).join('')}</select><input name="importe" type="number" step="0.01" min="0" placeholder="€"><select name="estado"><option value="ofrecido">Ofrecido</option><option value="vendido">Vendido</option><option value="realizado">Hecho / asistió</option><option value="rechazado">No le interesa</option></select><input name="nota" placeholder="Nota"><button class="btn">Añadir</button></form></details>
+          <select data-oferta="${esc(o.id)}">${[['ofrecido', 'Ofrecido'], ['vendido', 'Vendido (pedido hecho)'], ['pagado', 'Pagado (comprado)'], ['realizado', 'Hecho / asistió'], ['rechazado', 'No le interesa']].map(([k, t]) => `<option value="${k}" ${o.estado === k ? 'selected' : ''}>${t}</option>`).join('')}</select></div>`).join('')}
+        <form id="fo" class="linea"><select name="producto" required>${cfg.catalogo.map(([k, t]) => `<option value="${k}">${esc(t)}</option>`).join('')}</select><input name="importe" type="number" step="0.01" min="0" placeholder="€"><select name="estado"><option value="ofrecido">Ofrecido</option><option value="vendido">Vendido (pedido hecho)</option><option value="pagado">Pagado (comprado)</option><option value="realizado">Hecho / asistió</option><option value="rechazado">No le interesa</option></select><input name="nota" placeholder="Nota"><button class="btn">Añadir</button></form></details>
 
       ${compras.length ? `<details><summary>Qué ha comprado (sin IVA)</summary><div class="scroll"><table><thead><tr><th>Línea</th>${años.map(a => `<th class="n">${a}</th>`).join('')}</tr></thead><tbody>${lineas.map(x => `<tr><th>${esc(x.l)}</th>${x.v.map(v => `<td class="n">${v ? eur(v) : '—'}</td>`).join('')}</tr>`).join('')}</tbody></table></div></details>` : ''}
 
@@ -688,9 +699,10 @@
     const R = cs.map(c => ({ c, r: L.resumen(db, c, desde, hasta, cfg) })), T = L.resumen(db, null, desde, hasta, cfg);
     const tabla = (filas) => `<div class="scroll"><table><thead><tr><th></th>${R.map(x => `<th class="n">${nombreC(x.c)}</th>`).join('')}<th class="n">Total empresa</th></tr></thead><tbody>${filas.map(([t, f, fmt = nf]) => `<tr><th>${t}</th>${[...R.map(x => x.r), T].map(r => `<td class="n">${f(r) == null ? '—' : fmt(f(r))}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
     const prod = {};
-    for (const o of T.ofertas) { const p = prod[o.producto] ||= { n: 0, of: 0, ve: 0, no: 0, pe: 0 }; p.n++; p.of += +o.importe; if (o.estado === 'vendido' || o.estado === 'realizado') p.ve += +o.importe; else if (o.estado === 'rechazado') p.no += +o.importe; else p.pe += +o.importe; }
+    for (const o of T.ofertas) { const p = prod[o.producto] ||= { n: 0, of: 0, ve: 0, no: 0, pe: 0, pa: 0 }; p.n++; p.of += +o.importe; if (o.estado === 'pagado') p.pa += +o.importe; if (CERRADA(o)) p.ve += +o.importe; else if (o.estado === 'rechazado') p.no += +o.importe; else p.pe += +o.importe; }
     const lineas = {};
     for (const c of T.detalleCompras) lineas[c.linea] = (lineas[c.linea] || 0) + +c.importe;
+    for (const o of T.ofertas) if (o.estado === 'pagado') { const n = (cfg.catalogo.find(x => x[0] === o.producto) || [0, o.producto])[1] + ' (pagado en CRM)'; lineas[n] = (lineas[n] || 0) + +o.importe; }
     const ciclo = L.ciclo(hoy(), cfg);
     const rutas = db.rutas.map(r => {
       const b = db.bloques.find(x => x.id === r.bloque), es = entradas(r).map(e => L.columnaK(db, e, ciclo.desde, ciclo.hasta));
@@ -701,14 +713,14 @@
     const dormidos = db.salones.filter(s => s.etiqueta !== 'prospecto').map(s => ({ s, ult: (idxCompras.get(s.id) || []).reduce((m, c) => c.mes > m ? c.mes : m, '') })).filter(x => x.ult && x.ult < limite);
     const huerfanas = db.rutas.filter(r => !db.bloques.some(b => b.id === r.bloque)).length;
     $('#main').innerHTML = (huerfanas ? `<p class="aviso-datos" style="background:#fde8e4;padding:10px;border-radius:8px"><b>Datos mezclados:</b> ${huerfanas} rutas no tienen semana. Se cargó el fichero sin vaciar antes las tablas: ejecuta <code>migracion-2-rutas-20.sql</code> en Supabase y vuelve a cargar el fichero de datos.</p>` : '') + `<div class="filtros"><label>Periodo<select data-c="periodo">${[['semana', 'Esta semana'], ['ciclo', 'Este ciclo'], ['mes', 'Este mes'], ['año', 'Este año'], ['todo', 'Todo']].map(([k, t]) => `<option value="${k}" ${ui.periodo === k ? 'selected' : ''}>${t}</option>`).join('')}</select></label><span class="gris">${ui.periodo === 'todo' ? '' : (ui.periodo === 'ciclo' && L.ciclo(hoy(), cfg).numero === 1 ? 'Hasta el ' : fechaES(desde) + ' – ') + fechaES(hasta)}</span></div>
-      <div class="kpis"><div><span>Visitas</span><b>${nf(T.visitas)}</b></div><div><span>Reuniones agendadas</span><b>${nf(T.reuniones)}</b></div><div><span>Clientes nuevos</span><b>${nf(T.altas)}</b></div><div><span>Vendido (CRM)</span><b>${eur(T.vendido)}</b></div><div><span>Pendiente de respuesta</span><b>${eur(T.pendiente)}</b></div><div><span>Gasto de calle</span><b>${eur(T.gasto)}</b></div></div>
+      <div class="kpis"><div><span>Visitas</span><b>${nf(T.visitas)}</b></div><div><span>Reuniones agendadas</span><b>${nf(T.reuniones)}</b></div><div><span>Clientes nuevos</span><b>${nf(T.altas)}</b></div><div><span>Vendido (CRM)</span><b>${eur(T.vendido)}</b></div><div><span>Pagado (comprado)</span><b>${eur(T.pagado)}</b></div><div><span>Pendiente de respuesta</span><b>${eur(T.pendiente)}</b></div><div><span>Gasto de calle</span><b>${eur(T.gasto)}</b></div></div>
       <section><h3>Tracker diario (Google Sheet)</h3>${trackerTabla(desde, hasta)}</section>
       <section><h3>Actividad por comercial</h3>${tabla([['Visitas realizadas', r => r.visitas], ['· salones conocidos', r => r.conocidos], ['· salones no conocidos', r => r.noConocidos], ['Atendidas', r => r.atendidas], ['No atendidas', r => r.porResultado.N || 0], ['En seguimiento', r => r.porResultado.S || 0], ['Reuniones agendadas', r => r.reuniones], ['Primer pedido / clientes nuevos', r => r.altas], ['Campañas presentadas', r => r.campanasPresentadas], ['Campañas vendidas', r => r.campanasVendidas], ['Descartados', r => r.porResultado.X || 0], ['No contactar', r => r.porResultado.NC || 0]])}</section>
       <section><h3>Oportunidades (hoy)</h3>${tabla([['Abiertas (seguimiento y reunión)', r => r.abiertas], ['Por abrir (sin visitar)', r => r.porAbrir], ['Clientes activos', r => r.clientesActivos]])}</section>
       <section><h3>Kilómetros</h3>${tabla([['Km previstos de las rutas hechas', r => r.kmPlan, v => nf(v, 1)], ['Km hechos (marcados por el comercial)', r => r.km, v => nf(v, 1)], ['Diferencia', r => r.km - r.kmPlan, v => nf(v, 1)]])}</section>
       <section><h3>Estado de las oportunidades (hoy)</h3>${tabla(Object.entries(L.ESTADOS).map(([k, t]) => [t, r => r.estados[k] || 0]))}</section>
-      <p class="gris">El total empresa incluye los salones todavía sin comercial.</p><section><h3>Dinero</h3>${tabla([['Ofrecido', r => r.ofrecido, eur], ['Vendido', r => r.vendido, eur], ['Pendiente', r => r.pendiente, eur], ['No conseguido', r => r.perdido, eur], ['Compras de los meses del periodo (sin IVA)', r => r.compras, eur], ['Km', r => r.km, v => nf(v, 1)], ['Dietas', r => r.dietas, eur], ['Gasto total (dietas, tickets y km)', r => r.gasto, eur], ['Gasto por visita', r => r.porVisita, eur], ['Gasto por cliente nuevo', r => r.porAlta, eur]])}</section>
-      <section><h3>Por producto o servicio</h3>${Object.keys(prod).length ? `<div class="scroll"><table><thead><tr><th>Producto</th><th class="n">Veces</th><th class="n">Ofrecido</th><th class="n">Vendido</th><th class="n">Pendiente</th><th class="n">No conseguido</th></tr></thead><tbody>${Object.entries(prod).sort((a, b) => b[1].of - a[1].of).map(([k, p]) => `<tr><th>${esc(cfg.catalogo.find(x => x[0] === k)?.[1] || k)}</th><td class="n">${p.n}</td><td class="n">${eur(p.of)}</td><td class="n">${eur(p.ve)}</td><td class="n">${eur(p.pe)}</td><td class="n">${eur(p.no)}</td></tr>`).join('')}</tbody></table></div>` : '<p class="vacio">Aún no hay ofertas registradas en este periodo.</p>'}</section>
+      <p class="gris">El total empresa incluye los salones todavía sin comercial.</p><section><h3>Dinero</h3>${tabla([['Ofrecido', r => r.ofrecido, eur], ['Vendido (pedidos hechos)', r => r.vendido, eur], ['· de ellos pagado (comprado)', r => r.pagado, eur], ['· pendiente de cobro', r => r.porCobrar, eur], ['Pendiente de respuesta', r => r.pendiente, eur], ['No conseguido', r => r.perdido, eur], ['Compras de los meses del periodo (sin IVA)', r => r.compras, eur], ['Total comprado (compras + pagado en CRM)', r => r.comprado, eur], ['Km', r => r.km, v => nf(v, 1)], ['Dietas', r => r.dietas, eur], ['Gasto total (dietas, tickets y km)', r => r.gasto, eur], ['Gasto por visita', r => r.porVisita, eur], ['Gasto por cliente nuevo', r => r.porAlta, eur]])}</section>
+      <section><h3>Por producto o servicio</h3>${Object.keys(prod).length ? `<div class="scroll"><table><thead><tr><th>Producto</th><th class="n">Veces</th><th class="n">Ofrecido</th><th class="n">Vendido</th><th class="n">Pagado</th><th class="n">Pendiente</th><th class="n">No conseguido</th></tr></thead><tbody>${Object.entries(prod).sort((a, b) => b[1].of - a[1].of).map(([k, p]) => `<tr><th>${esc(cfg.catalogo.find(x => x[0] === k)?.[1] || k)}</th><td class="n">${p.n}</td><td class="n">${eur(p.of)}</td><td class="n">${eur(p.ve)}</td><td class="n">${eur(p.pa)}</td><td class="n">${eur(p.pe)}</td><td class="n">${eur(p.no)}</td></tr>`).join('')}</tbody></table></div>` : '<p class="vacio">Aún no hay ofertas registradas en este periodo.</p>'}</section>
       <section><h3>Compras por línea</h3>${barras(Object.entries(lineas).sort((a, b) => b[1] - a[1]).slice(0, 12), eur)}</section>
       <section><h3>Estado de las rutas en este ciclo</h3><div class="scroll"><table><thead><tr><th>Ruta</th><th>Comercial</th><th class="n">Hechos</th><th>Avance</th><th class="n">Seguimiento</th><th class="n">Reunión/cliente</th><th class="n">Fuera</th></tr></thead><tbody>${rutas.map(x => `<tr><th><button class="nombre" data-a="irruta" data-r="${esc(x.r.id)}">S${x.b.orden} · Día ${x.r.dia} · ${esc(x.r.zona)}</button></th><td>${nombreC(x.r.owner)}</td><td class="n">${x.hechos}/${x.total}</td><td><i class="prog"><u style="width:${x.pct * 100}%"></u></i></td><td class="n">${x.seg}</td><td class="n">${x.av}</td><td class="n">${x.fuera}</td></tr>`).join('')}</tbody></table></div></section>
       <section><h3>Clientes que llevan más de 3 meses sin comprar (${dormidos.length})</h3>${dormidos.sort((a, b) => b.ult.localeCompare(a.ult)).map(x => `<div class="fila"><div><button class="nombre" data-a="ficha" data-id="${esc(x.s.id)}">${esc(x.s.nombre)}</button><div class="gris">${nombreC(x.s.owner)} · última compra ${x.ult.split('-').reverse().join('/')}</div></div></div>`).join('') || '<p class="vacio">Ninguno.</p>'}</section>`;

@@ -219,7 +219,8 @@
     const suma = (a, f) => a.reduce((t, x) => t + (+f(x) || 0), 0);
     const cuenta = (a, f) => a.reduce((m, x) => (m[f(x)] = (m[f(x)] || 0) + 1, m), {});
     const porResultado = cuenta(visitas, v => v.resultado);
-    const vendido = ofertas.filter(o => o.estado === 'vendido' || o.estado === 'realizado');
+    const vendido = ofertas.filter(o => ['vendido', 'realizado', 'pagado'].includes(o.estado));   // pedido cerrado, cobrado o no
+    const pagado = ofertas.filter(o => o.estado === 'pagado');
     const gasto = suma(jornadas, j => (+j.dieta || 0) + (+j.otros || 0) + (+j.km || 0) * (cfg.eur_km || 0));
     // "conocido": ya era cliente o ya se le había visitado antes (como el Excel de seguimiento)
     const conocidos = visitas.filter(v => { const sl = db.salones.find(x => x.id === v.salon_id); return (sl && sl.etiqueta !== 'prospecto') || db.visitas.some(w => w.salon_id === v.salon_id && w.fecha < v.fecha); }).length;
@@ -229,7 +230,8 @@
       reuniones: porResultado.AG || 0, altas,
       estados: cuenta(salones, s => s.estado),
       trabajados: cuenta(salones.filter(s => s.estado !== 'pendiente' && s.estado !== 'cliente'), s => s.estado),
-      ofrecido: suma(ofertas, o => o.importe), vendido: suma(vendido, o => o.importe),
+      ofrecido: suma(ofertas, o => o.importe), vendido: suma(vendido, o => o.importe), pagado: suma(pagado, o => o.importe), porCobrar: suma(vendido, o => o.importe) - suma(pagado, o => o.importe),
+      comprado: suma(compras, c => c.importe) + suma(pagado, o => o.importe),
       pendiente: suma(ofertas.filter(o => o.estado === 'ofrecido'), o => o.importe),
       perdido: suma(ofertas.filter(o => o.estado === 'rechazado'), o => o.importe),
       ofertas, compras: suma(compras, c => c.importe), detalleCompras: compras,
