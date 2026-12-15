@@ -34,6 +34,7 @@
       return db;
     },
     async guardar(tabla, filas) { await idb.tx(tabla, 'readwrite', s => { filas.forEach(f => s.put(f)); }); },
+    async borrar(tabla, ids) { await idb.tx(tabla, 'readwrite', s => { ids.forEach(i => s.delete(i)); }); },
     async importar(db, progreso) {
       for (const t of TABLAS) {
         await idb.tx(t, 'readwrite', s => { s.clear(); (db[t] || []).forEach(f => s.put(f)); });
@@ -74,6 +75,7 @@
     async guardar(tabla, filas) {
       for (let i = 0; i < filas.length; i += 500) chk(await cliente().from(tabla).upsert(filas.slice(i, i + 500)));
     },
+    async borrar(tabla, ids) { chk(await cliente().from(tabla).delete().in('id', ids)); },
     /* La importación inicial NO pisa el trabajo ya registrado: solo añade lo que falta. */
     async importar(db, progreso) {
       for (const t of TABLAS) {

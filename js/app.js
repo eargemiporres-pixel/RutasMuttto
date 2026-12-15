@@ -40,6 +40,13 @@
     idxCompras = new Map();
     for (const c of db.compras) (idxCompras.get(c.salon_id) || idxCompras.set(c.salon_id, []).get(c.salon_id)).push(c);
   }
+  async function borrarOferta(oid) {
+    const o = db.ofertas.find(x => x.id === oid); if (!o) return false;
+    const s = db.byId.get(o.salon_id);
+    if (!confirm(`¿Eliminar esta oferta?\n${s ? s.nombre : ''} · ${(cfg.catalogo.find(x => x[0] === o.producto) || [0, o.producto])[1]} · ${eur(o.importe)}\nNo se puede deshacer.`)) return false;
+    try { await Store.borrar('ofertas', [oid]); } catch (e) { aviso('No se ha podido eliminar: ' + e.message, true); return false; }
+    db.ofertas = db.ofertas.filter(x => x.id !== oid); aviso('Oferta eliminada'); return true;
+  }
   async function guardar(cambios) {
     try {
       for (const t of ['salones', 'rutas', 'ruta_salones', 'visitas', 'ofertas', 'jornadas', 'bloques', 'config', 'tracker']) {
@@ -363,7 +370,7 @@
           <th><div class="fnombre">${chip(s)}<button class="nombre" data-a="ficha" data-id="${esc(s.id)}">${esc(s.nombre)}</button></div><div class="gris">${esc(L.ETIQUETAS[s.etiqueta] || '')}${s.telefono ? ' · ' + esc(s.telefono) : ''}</div></th>
           <td>${esc(s.municipio || '')}<div class="gris">${esc(s.direccion || '')}</div><a target="_blank" rel="noopener" href="${esc(/^https:\/\/www\.google\.com\/maps\//.test(s.maps) ? s.maps : 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(s.nombre + ', ' + (s.direccion || s.municipio || '')))}">Ver en Maps</a></td>
           <td>${esc(nombreP(o.producto))}${o.nota ? `<div class="gris">${esc(o.nota)}</div>` : ''}</td><td class="n">${eur(o.importe)}</td>
-          <td><select data-of2="${esc(o.id)}">${ESTADOS_OF.map(([k, t]) => `<option value="${k}" ${o.estado === k ? 'selected' : ''}>${t}</option>`).join('')}</select></td></tr>`).join('')}</tbody></table></div>` : '<p class="vacio">No hay ofertas con estos filtros.</p>'}
+          <td><select data-of2="${esc(o.id)}">${ESTADOS_OF.map(([k, t]) => `<option value="${k}" ${o.estado === k ? 'selected' : ''}>${t}</option>`).join('')}</select> <button class="btn mini" data-a="delof" data-id="${esc(o.id)}" title="Eliminar esta oferta">Eliminar</button></td></tr>`).join('')}</tbody></table></div>` : '<p class="vacio">No hay ofertas con estos filtros.</p>'}
         <p class="gris">Cambia el estado desde aquí (por ejemplo a «Pagado» cuando cobren) o abre la ficha del salón.</p></section>`;
     document.querySelectorAll('[data-of2]').forEach(sel2 => sel2.onchange = async () => {
       const o = db.ofertas.find(x => x.id === sel2.dataset.of2); o.estado = sel2.value; await guardar({ ofertas: [o] }); aviso('Estado actualizado'); vComerciales();
@@ -640,7 +647,7 @@
       <details open><summary>Ofertas y ventas (${ofertas.length})</summary>
         ${(() => { const v = [...new Set(ofertas.filter(CERRADA).map(o => cfg.catalogo.find(x => x[0] === o.producto)?.[1] || o.producto))]; return v.length ? `<p><b>Servicios contratados (${v.length}):</b> ${v.map(esc).join(' · ')}</p>` : ''; })()}
         ${ofertas.map(o => `<div class="fila"><div><b>${esc(cfg.catalogo.find(x => x[0] === o.producto)?.[1] || o.producto)}</b><div class="gris">${fechaES(o.fecha)} · ${eur(o.importe)}${o.nota ? ' · ' + esc(o.nota) : ''}</div></div>
-          <select data-oferta="${esc(o.id)}">${[['ofrecido', 'Ofrecido'], ['vendido', 'Vendido (pedido hecho)'], ['pagado', 'Pagado (comprado)'], ['realizado', 'Hecho / asistió'], ['rechazado', 'No le interesa']].map(([k, t]) => `<option value="${k}" ${o.estado === k ? 'selected' : ''}>${t}</option>`).join('')}</select></div>`).join('')}
+          <select data-oferta="${esc(o.id)}">${[['ofrecido', 'Ofrecido'], ['vendido', 'Vendido (pedido hecho)'], ['pagado', 'Pagado (comprado)'], ['realizado', 'Hecho / asistió'], ['rechazado', 'No le interesa']].map(([k, t]) => `<option value="${k}" ${o.estado === k ? 'selected' : ''}>${t}</option>`).join('')}</select><button class="btn mini" data-a="delof" data-id="${esc(o.id)}" title="Eliminar esta oferta">Eliminar</button></div>`).join('')}
         <form id="fo" class="linea"><select name="producto" required>${cfg.catalogo.map(([k, t]) => `<option value="${k}">${esc(t)}</option>`).join('')}</select><input name="importe" type="number" step="0.01" min="0" placeholder="€"><select name="estado"><option value="ofrecido">Ofrecido</option><option value="vendido">Vendido (pedido hecho)</option><option value="pagado">Pagado (comprado)</option><option value="realizado">Hecho / asistió</option><option value="rechazado">No le interesa</option></select><input name="nota" placeholder="Nota"><button class="btn">Añadir</button></form></details>
 
       ${compras.length ? `<details><summary>Qué ha comprado (sin IVA)</summary><div class="scroll"><table><thead><tr><th>Línea</th>${años.map(a => `<th class="n">${a}</th>`).join('')}</tr></thead><tbody>${lineas.map(x => `<tr><th>${esc(x.l)}</th>${x.v.map(v => `<td class="n">${v ? eur(v) : '—'}</td>`).join('')}</tr>`).join('')}</tbody></table></div></details>` : ''}
@@ -878,6 +885,10 @@
     },
     mas: () => { ui.pag++; ui.relista(); },
     repartir,
+    delof: async b => {
+      const o = db.ofertas.find(x => x.id === b.dataset.id), sid = o && o.salon_id;
+      if (await borrarOferta(b.dataset.id)) { if (ui.vista === 'comerciales') vComerciales(); else if ($('#modal').open && sid) ficha(sid); else pintar(); }
+    },
     vercobros: () => { ui.vcom = ''; ui.fof = 'cobrar'; ui.vista = 'comerciales'; pintar(); },
     irruta: b => { const r = db.rutas.find(x => x.id === b.dataset.r); ui.comercial = r.owner; ui.semana = (db.bloques.find(x => x.id === r.bloque) || { orden: 1 }).orden; ui.dia = r.dia; ui.vista = 'ruta'; pintar(); },
     adelantar: b => adelantar(b.dataset.id),

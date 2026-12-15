@@ -87,6 +87,10 @@ end $$;
 
 -- Salones por asignar (sin comercial y aún no visitados): cualquier comercial los ve y puede reclamarlos al entrar en su ruta.
 -- Los clientes sin comercial NO se ven: solo los lee dirección.
+-- Las ofertas se pueden eliminar (por error al apuntarlas): dirección cualquiera, el comercial las suyas.
+grant delete on ofertas to authenticated;
+create policy borrar_mio on ofertas for delete to authenticated using (owner = mi_comercial());
+
 create policy leer_libres on salones for select to authenticated using (owner is null and etiqueta = 'prospecto' and mi_comercial() is not null);
 create policy reclamar_libre on salones for update to authenticated using (owner is null and etiqueta = 'prospecto' and mi_comercial() is not null) with check (owner = mi_comercial());
 
